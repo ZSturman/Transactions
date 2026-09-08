@@ -58,7 +58,7 @@ service cloud.firestore {
         && request.resource.data.userNames == resource.data.userNames
         && request.resource.data.currency == resource.data.currency
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['balance', 'updatedAt', 'deletedUsers']);
+          .hasOnly(['balance', 'updatedAt', 'deletedUsers', 'autoApprove']);
     }
 
     function memberRemovesSettledPair() {
@@ -131,6 +131,14 @@ service cloud.firestore {
           .hasOnly(['archived', 'archivedAt']);
     }
 
+    function creatorEditsPendingTransaction() {
+      return resource.data.status == 'pending'
+        && request.auth.uid == resource.data.createdBy
+        && request.resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['amount', 'description', 'date']);
+    }
+
     // ─── Users ──────────────────────────────────────────
     match /users/{userId} {
       allow read: if signedIn();
@@ -174,8 +182,14 @@ service cloud.firestore {
             || (
               request.resource.data.status == 'approved'
               && request.resource.data.createdBy == request.auth.uid
-              && request.resource.data.type == 'forgiveness'
               && isActiveMemberAfter(pairId)
+              && (
+                request.resource.data.type == 'forgiveness'
+                || (
+                  request.resource.data.type in ['payment', 'request']
+                  && getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.autoApprove == true
+                )
+              )
             )
           );
 
@@ -185,6 +199,7 @@ service cloud.firestore {
             partnerResolvesPendingTransaction()
             || creatorResolvesCounterProposal()
             || memberArchivesResolvedTransaction()
+            || creatorEditsPendingTransaction()
           );
 
         allow delete: if isWritableMember(get(/databases/$(database)/documents/pairs/$(pairId)).data)

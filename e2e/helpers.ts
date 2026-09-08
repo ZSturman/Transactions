@@ -208,6 +208,7 @@ export async function createPair(opts: {
   currency?: string;
   status?: "active" | "pending" | "removed";
   hidden?: boolean;
+  autoApprove?: boolean;
 }): Promise<void> {
   const fields: Record<string, FsValue> = {
     users: arr(str(opts.user1Id), str(opts.user2Id ?? "")),
@@ -220,6 +221,7 @@ export async function createPair(opts: {
     updatedAt: ts(),
   };
   if (opts.hidden !== undefined) fields.hidden = bool(opts.hidden);
+  if (opts.autoApprove !== undefined) fields.autoApprove = bool(opts.autoApprove);
   await patchDoc(`pairs/${opts.id}`, fields);
 }
 

@@ -34,6 +34,8 @@ export interface Pair {
   balance: number;                    // positive → users[0] is owed; negative → users[1] is owed
   currency: string;
   status: "active" | "pending" | "removed";
+  /** When true, new payment/request transactions between these two people are applied immediately instead of waiting for approval. */
+  autoApprove?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
   deletedUsers?: Record<string, { deletedAt: Timestamp }>;

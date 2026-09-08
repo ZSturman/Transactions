@@ -3,6 +3,7 @@
 import { Transaction, Pair } from "@/types";
 import TransactionItem from "@/components/TransactionItem";
 import { sortTransactionsByEventDate } from "@/utils/transactionDate";
+import { EditPendingTransactionValues } from "@/components/EditPendingTransactionForm";
 
 interface TransactionListProps {
   transactions: Transaction[];
@@ -15,9 +16,10 @@ interface TransactionListProps {
   onArchive?: (tx: Transaction) => void;
   onUnarchive?: (tx: Transaction) => void;
   onCancel?: (tx: Transaction) => void;
+  onEdit?: (tx: Transaction, values: EditPendingTransactionValues) => void;
 }
 
-export default function TransactionList({ transactions, pair, onApprove, onDispute, onDenySettlement, onAcceptCounter, onRejectCounter, onArchive, onUnarchive, onCancel }: TransactionListProps) {
+export default function TransactionList({ transactions, pair, onApprove, onDispute, onDenySettlement, onAcceptCounter, onRejectCounter, onArchive, onUnarchive, onCancel, onEdit }: TransactionListProps) {
   if (transactions.length === 0) {
     return (
       <div className="text-center py-8 text-gray-400 text-sm">
@@ -41,6 +43,7 @@ export default function TransactionList({ transactions, pair, onApprove, onDispu
           onArchive={onArchive}
           onUnarchive={onUnarchive}
           onCancel={onCancel}
+          onEdit={onEdit}
         />
       ))}
     </div>

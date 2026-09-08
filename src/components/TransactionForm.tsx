@@ -1,16 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import {
-  collection,
-  addDoc,
-  serverTimestamp,
-  Timestamp,
-} from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { Timestamp } from "firebase/firestore";
 import { useAuth } from "@/contexts/AuthContext";
 import { Pair } from "@/types";
 import { sendTransactionEmail } from "@/lib/email";
+import { createTransaction } from "@/utils/transactionActions";
 import TransactionEntryFields from "@/components/TransactionEntryFields";
 import {
   splitDebtAmount,
@@ -63,25 +58,23 @@ export default function TransactionForm({ pair, onClose }: TransactionFormProps)
 
     setLoading(true);
     try {
-      // Create transaction (pending approval from partner)
-      const transactionRef = await addDoc(collection(db, "pairs", pair.id, "transactions"), {
-        pairId: pair.id,
+      const { id: transactionId, autoApproved } = await createTransaction(pair, user!.uid, {
         amount: numAmount,
         type: direction === "i_paid" ? "payment" : "request",
         description: description || (mode === "split" ? "Split expense" : "Payment"),
-        createdBy: user!.uid,
-        status: "pending",
         date: Timestamp.fromDate(new Date(txDate + "T12:00:00")),
-        createdAt: serverTimestamp(),
         ...(mode === "split" && {
           split: splitDetailsFor(enteredAmount, sharePercent, direction),
         }),
       });
 
-      const delivery = await sendTransactionEmail(pair.id, transactionRef.id);
-      if (delivery.skipped) toast("Transaction saved, but its email notification could not be delivered.");
-
-      toast.success("Transaction recorded — waiting for approval");
+      if (autoApproved) {
+        toast.success("Transaction recorded and auto-approved — balance updated!");
+      } else {
+        const delivery = await sendTransactionEmail(pair.id, transactionId);
+        if (delivery.skipped) toast("Transaction saved, but its email notification could not be delivered.");
+        toast.success("Transaction recorded — waiting for approval");
+      }
       onClose();
     } catch (err: any) {
       toast.error(err.message || "Failed to record transaction");

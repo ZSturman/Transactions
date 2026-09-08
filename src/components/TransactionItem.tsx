@@ -7,6 +7,9 @@ import { formatAmount } from "@/utils/currency";
 import { obligationText, partnerNameFor } from "@/utils/transactionPresentation";
 import { transactionEventDate } from "@/utils/transactionDate";
 import DisputeWithCounterForm from "@/components/DisputeWithCounterForm";
+import EditPendingTransactionForm, {
+  EditPendingTransactionValues,
+} from "@/components/EditPendingTransactionForm";
 
 interface TransactionItemProps {
   transaction: Transaction;
@@ -19,6 +22,7 @@ interface TransactionItemProps {
   onArchive?: (tx: Transaction) => void;
   onUnarchive?: (tx: Transaction) => void;
   onCancel?: (tx: Transaction) => void;
+  onEdit?: (tx: Transaction, values: EditPendingTransactionValues) => void;
 }
 
 export default function TransactionItem({
@@ -32,9 +36,11 @@ export default function TransactionItem({
   onArchive,
   onUnarchive,
   onCancel,
+  onEdit,
 }: TransactionItemProps) {
   const { user } = useAuth();
   const [showDispute, setShowDispute] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
 
   if (!user) return null;
 
@@ -237,16 +243,37 @@ export default function TransactionItem({
         </div>
       )}
 
-      {/* Creator can cancel their own pending transaction */}
-      {tx.status === "pending" && isCreator && onCancel && (
-        <div className="mt-3 pt-3 border-t border-gray-100 flex justify-end">
-          <button
-            onClick={() => onCancel(tx)}
-            className="text-xs text-red-500 hover:text-red-700 hover:underline"
-          >
-            Cancel request
-          </button>
+      {/* Creator can edit or cancel their own pending transaction */}
+      {tx.status === "pending" && isCreator && !showEdit && (onCancel || (onEdit && !tx.split)) && (
+        <div className="mt-3 pt-3 border-t border-gray-100 flex justify-end gap-3">
+          {onEdit && !tx.split && (
+            <button
+              onClick={() => setShowEdit(true)}
+              className="text-xs text-blue-600 hover:text-blue-800 hover:underline"
+            >
+              Edit
+            </button>
+          )}
+          {onCancel && (
+            <button
+              onClick={() => onCancel(tx)}
+              className="text-xs text-red-500 hover:text-red-700 hover:underline"
+            >
+              Cancel request
+            </button>
+          )}
         </div>
+      )}
+
+      {tx.status === "pending" && isCreator && showEdit && onEdit && (
+        <EditPendingTransactionForm
+          tx={tx}
+          onSave={(values) => {
+            onEdit(tx, values);
+            setShowEdit(false);
+          }}
+          onCancel={() => setShowEdit(false)}
+        />
       )}
     </div>
   );

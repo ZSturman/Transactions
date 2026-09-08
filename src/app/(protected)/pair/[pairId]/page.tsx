@@ -26,9 +26,11 @@ import {
   unarchiveTransaction,
   archiveResolvedForPair,
   cancelTransaction,
+  editTransaction,
   requestSettlement,
   denySettlement,
   removeConnection,
+  setAutoApprove,
 } from "@/utils/transactionActions";
 import BalanceSummary from "@/components/BalanceSummary";
 import TransactionForm from "@/components/TransactionForm";
@@ -39,6 +41,8 @@ import SettleModal from "@/components/SettleModal";
 import ForgiveModal from "@/components/ForgiveModal";
 import PairOptionsMenu from "@/components/PairOptionsMenu";
 import CsvImportModal from "@/components/CsvImportModal";
+import ToggleSwitch from "@/components/ToggleSwitch";
+import { EditPendingTransactionValues } from "@/components/EditPendingTransactionForm";
 import toast from "react-hot-toast";
 
 type ViewMode = "cards" | "table";
@@ -220,6 +224,32 @@ export default function PairDetailPage() {
     }
   }
 
+  async function handleEditTransaction(tx: Transaction, values: EditPendingTransactionValues) {
+    try {
+      await editTransaction(pair!.id, tx.id, {
+        amount: values.amount,
+        description: values.description,
+        date: Timestamp.fromDate(new Date(values.date + "T12:00:00")),
+      });
+      toast.success("Transaction updated");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update transaction");
+    }
+  }
+
+  async function handleToggleAutoApprove(enabled: boolean) {
+    try {
+      await setAutoApprove(pair!.id, enabled);
+      toast.success(
+        enabled
+          ? `Transactions with ${partnerName} will now be applied automatically`
+          : "Auto-approve turned off"
+      );
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update auto-approve setting");
+    }
+  }
+
   async function handleUnarchive(tx: Transaction) {
     try {
       await unarchiveTransaction(pair!.id, tx.id);
@@ -288,13 +318,30 @@ export default function PairDetailPage() {
 
       {/* Balance summary */}
       <div className="card">
-        <BalanceSummary pair={pair} />
+        <BalanceSummary pair={pair} transactions={transactions} />
         {transactions.some((transaction) => transaction.status === "approved") && (
           <div className="mt-4">
             <BalanceTrendChart transactions={transactions} pair={pair} />
           </div>
         )}
       </div>
+
+      {/* Auto-approve setting */}
+      {isActive && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-gray-700">Auto-approve transactions</p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              New transactions with {partnerName} are applied immediately — neither of you needs to approve them.
+            </p>
+          </div>
+          <ToggleSwitch
+            checked={pair.autoApprove === true}
+            onChange={handleToggleAutoApprove}
+            label="Auto-approve transactions"
+          />
+        </div>
+      )}
 
       {/* Settle button */}
       {isActive && pair.balance !== 0 && !hasPendingSettlement && (
@@ -400,6 +447,7 @@ export default function PairDetailPage() {
           onArchive={isActive ? handleArchive : undefined}
           onUnarchive={isActive ? handleUnarchive : undefined}
           onCancel={isActive ? handleCancelTransaction : undefined}
+          onEdit={isActive ? handleEditTransaction : undefined}
         />
       ) : (
         <TransactionTable

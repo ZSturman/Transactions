@@ -14,6 +14,7 @@ import NetBalanceTrendChart from "@/components/NetBalanceTrendChart";
 import TransactionActivityChart from "@/components/TransactionActivityChart";
 import DashboardFilterBar, { DashboardFilters } from "@/components/DashboardFilterBar";
 import { cancelTransaction } from "@/utils/transactionActions";
+import { computePendingBalance } from "@/utils/pendingBalance";
 import toast from "react-hot-toast";
 import { Pair } from "@/types";
 
@@ -80,6 +81,16 @@ export default function DashboardPage() {
   );
   const netBalance = owedToMe - iOwe;
   const currency = profile?.currency || "USD";
+
+  // ── Net balance including every pair's pending transactions ──
+  const netBalanceIncludingPending = useMemo(() => {
+    if (!user) return netBalance;
+    return displayPairs.reduce((total, pair) => {
+      const pairTransactions = rawTransactions.filter((tx) => tx.pairId === pair.id);
+      return total + computePendingBalance(pair, pairTransactions, user.uid).balanceIncludingPending;
+    }, 0);
+  }, [displayPairs, rawTransactions, user, netBalance]);
+  const hasPendingImpact = Math.abs(netBalanceIncludingPending - netBalance) >= 0.005;
 
   // ── Filtered transactions (for cards + table views) ──
   const filteredTransactions = useMemo(() => {
@@ -290,6 +301,23 @@ export default function DashboardPage() {
                     ? "Overall, you owe money"
                     : "You're all settled up"}
                 </p>
+                {hasPendingImpact && (
+                  <p className="text-xs text-gray-400 mt-1">
+                    Including pending:{" "}
+                    <span
+                      className={`font-semibold ${
+                        netBalanceIncludingPending > 0
+                          ? "text-green-600"
+                          : netBalanceIncludingPending < 0
+                          ? "text-red-600"
+                          : "text-gray-500"
+                      }`}
+                    >
+                      {netBalanceIncludingPending >= 0 ? "+" : ""}
+                      {formatAmount(Math.abs(netBalanceIncludingPending), currency)}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
             <NetBalanceTrendChart

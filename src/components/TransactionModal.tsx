@@ -3,7 +3,6 @@
 import { useState } from "react";
 import {
   collection,
-  addDoc,
   serverTimestamp,
   doc,
   Timestamp,
@@ -14,6 +13,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Pair, CURRENCIES } from "@/types";
 import { formatAmount } from "@/utils/currency";
 import { sendTransactionEmail, sendInviteEmail } from "@/lib/email";
+import { createTransaction } from "@/utils/transactionActions";
 import TransactionEntryFields from "@/components/TransactionEntryFields";
 import {
   splitDebtAmount,
@@ -166,31 +166,31 @@ export default function TransactionModal({ pairs, onClose, initialPair }: Transa
     try {
       const eventDate = Timestamp.fromDate(new Date(txDate + "T12:00:00"));
 
-      const transactionRef = await addDoc(collection(db, "pairs", selectedPair.id, "transactions"), {
-        pairId: selectedPair.id,
+      const { id: transactionId, autoApproved } = await createTransaction(selectedPair, user!.uid, {
         amount: numAmount,
         type: direction === "i_paid" ? "payment" : "request",
         description: description || (mode === "split" ? "Split expense" : "Payment"),
-        createdBy: user!.uid,
-        status: "pending",
         date: eventDate,
-        createdAt: serverTimestamp(),
         ...(mode === "split" && {
           split: splitDetailsFor(enteredAmount, sharePercent, direction),
         }),
       });
 
-      // Only send email notification for active pairs (pending pairs — partner hasn't signed up yet)
-      if (selectedPair.status === "active") {
-        const delivery = await sendTransactionEmail(selectedPair.id, transactionRef.id);
-        if (delivery.skipped) toast("Transaction saved, but its email notification could not be delivered.");
-      }
+      if (autoApproved) {
+        toast.success("Transaction recorded and auto-approved — balance updated!");
+      } else {
+        // Only send email notification for active pairs (pending pairs — partner hasn't signed up yet)
+        if (selectedPair.status === "active") {
+          const delivery = await sendTransactionEmail(selectedPair.id, transactionId);
+          if (delivery.skipped) toast("Transaction saved, but its email notification could not be delivered.");
+        }
 
-      toast.success(
-        selectedPair.status === "active"
-          ? "Transaction recorded — waiting for approval"
-          : "Request queued — will be sent when they accept your invite"
-      );
+        toast.success(
+          selectedPair.status === "active"
+            ? "Transaction recorded — waiting for approval"
+            : "Request queued — will be sent when they accept your invite"
+        );
+      }
       onClose();
     } catch (err: any) {
       toast.error(err.message || "Failed to record transaction");

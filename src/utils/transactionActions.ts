@@ -8,10 +8,11 @@ import {
   writeBatch,
   deleteField,
   deleteDoc,
+  setDoc,
   Timestamp,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { Pair, Transaction } from "@/types";
+import { Pair, SplitDetails, Transaction, TransactionType } from "@/types";
 import { sendResolvedEmail, sendTransactionEmail } from "@/lib/email";
 import { transactionEventDate } from "@/utils/transactionDate";
 
@@ -30,6 +31,111 @@ async function writeBalanceSnapshot(
     reason,
     ...(effectiveAt && { effectiveAt: Timestamp.fromDate(effectiveAt) }),
     ...(transaction && { transactionId: transaction.id }),
+  });
+}
+
+export interface NewTransactionInput {
+  amount: number;
+  type: Extract<TransactionType, "payment" | "request">;
+  description: string;
+  date: Timestamp;
+  split?: SplitDetails;
+}
+
+/**
+ * Record a payment/request transaction, honoring the pair's auto-approve
+ * setting. When auto-approve is off this behaves like the historical
+ * behavior: the transaction is written as "pending" and the balance is left
+ * untouched until the other person approves it. When the pair has
+ * auto-approve enabled, the transaction and the resulting balance change are
+ * written atomically as already "approved" — no partner action is needed.
+ */
+export async function createTransaction(
+  pair: Pair,
+  userId: string,
+  input: NewTransactionInput
+): Promise<{ id: string; autoApproved: boolean }> {
+  const txRef = doc(collection(db, "pairs", pair.id, "transactions"));
+  const autoApprove = pair.autoApprove === true;
+
+  const baseFields = {
+    pairId: pair.id,
+    amount: input.amount,
+    type: input.type,
+    description: input.description,
+    createdBy: userId,
+    date: input.date,
+    ...(input.split && { split: input.split }),
+  };
+
+  if (!autoApprove) {
+    await setDoc(txRef, {
+      ...baseFields,
+      status: "pending",
+      createdAt: serverTimestamp(),
+    });
+    return { id: txRef.id, autoApproved: false };
+  }
+
+  let newBalance = 0;
+  await runTransaction(db, async (firestoreTransaction) => {
+    const pairRef = doc(db, "pairs", pair.id);
+    const pairSnap = await firestoreTransaction.get(pairRef);
+    if (!pairSnap.exists()) throw new Error("Pair not found");
+    const pairData = pairSnap.data();
+    if (pairData.status !== "active") throw new Error("This connection is no longer active");
+
+    const creatorIdx = pairData.users.indexOf(userId);
+    const balanceDelta = input.type === "payment"
+      ? (creatorIdx === 0 ? input.amount : -input.amount)
+      : (creatorIdx === 0 ? -input.amount : input.amount);
+    newBalance = (pairData.balance || 0) + balanceDelta;
+
+    firestoreTransaction.set(txRef, {
+      ...baseFields,
+      status: "approved",
+      createdAt: serverTimestamp(),
+      resolvedAt: serverTimestamp(),
+    });
+    firestoreTransaction.update(pairRef, {
+      balance: newBalance,
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  await writeBalanceSnapshot(pair.id, newBalance, "auto-approved", userId, {
+    id: txRef.id,
+    ...baseFields,
+    status: "approved",
+  } as Transaction);
+
+  return { id: txRef.id, autoApproved: true };
+}
+
+/** Turn this contact's auto-approve setting on or off. */
+export async function setAutoApprove(pairId: string, enabled: boolean): Promise<void> {
+  await updateDoc(doc(db, "pairs", pairId), {
+    autoApprove: enabled,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+/**
+ * Edit a pending transaction's amount, description, or date. Only the
+ * creator may edit their own transaction, and only while it is still
+ * awaiting the partner's decision — the pair balance is untouched either way
+ * since pending transactions never affect it until approval. Split expenses
+ * are left as originally recorded; this does not change their direction.
+ */
+export async function editTransaction(
+  pairId: string,
+  txId: string,
+  updates: { amount: number; description: string; date: Timestamp }
+): Promise<void> {
+  await updateDoc(doc(db, "pairs", pairId, "transactions", txId), {
+    amount: updates.amount,
+    description: updates.description,
+    date: updates.date,
   });
 }
 

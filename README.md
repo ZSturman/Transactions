@@ -1,5 +1,51 @@
 # Transactions
 
+<!-- WORKSPACE-VERIFICATION:START -->
+## Current state and getting started
+
+Updated 2026-10-05. Component of **Transactions App**. A real-time Next.js app for tracking shared balances. Firebase Authentication and Firestore remain the source of truth; Vercel hosts the app and its small server-side email route.
+
+### Startup state
+
+| App | Platform | Result |
+|---|---|---|
+| transactions-app | web | blank_ui |
+
+These are startup observations; simulated flows and production acceptance remain unverified.
+
+### Install and start
+
+#### transactions-app — web
+
+Purpose: A real-time Next.js app for tracking shared balances. Firebase Authentication and Firestore remain the source of truth; Vercel hosts the app and its small server-side email route.
+
+Requirements: Node.js, the declared package manager and any backend/services in the existing configuration.
+
+Install and start from this project root:
+
+```sh
+cd .
+npm ci --no-audit --no-fund
+npm run dev -- --hostname 127.0.0.1 --port 4372
+```
+
+Audit entry URL: [http://127.0.0.1:4372](<http://127.0.0.1:4372>). Restart the server before reopening it; use any configured base path shown in this URL.
+
+Expected result: the local server prints its URL and renders the transactions-app interface. Earlier audit servers may have been stopped after capture.
+
+### transactions-app / web screenshot
+
+![transactions-app startup](docs/images/startup-a45bff9d2ce7.jpg)
+
+### Next steps
+
+See [the parent project README](<../README.md>) for canonical Better Workspace task IDs and the matched Notion row.
+
+- **transactions-app / web:** Resolve the recorded startup blocker and rerun the exact launch command before automating the candidate flow.
+
+Detailed continuation: [next steps](<docs/NEXT_STEPS.md>). No archive or release operation was performed.
+<!-- WORKSPACE-VERIFICATION:END -->
+
 A real-time Next.js app for tracking shared balances. Firebase Authentication and Firestore remain the source of truth; Vercel hosts the app and its small server-side email route.
 
 ## What it supports

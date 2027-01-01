@@ -34,8 +34,10 @@ export interface Pair {
   balance: number;                    // positive → users[0] is owed; negative → users[1] is owed
   currency: string;
   status: "active" | "pending" | "removed";
-  /** When true, new payment/request transactions between these two people are applied immediately instead of waiting for approval. */
+  /** New payments and requests apply without approval. Only takes effect once both people are in autoApproveConsents. */
   autoApprove?: boolean;
+  /** Who has agreed to auto-approve, in the order they agreed. */
+  autoApproveConsents?: string[];
   createdAt: Timestamp;
   updatedAt: Timestamp;
   /** The approved entry behind the latest balance change. Security rules require it. */

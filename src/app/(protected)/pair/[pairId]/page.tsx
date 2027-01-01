@@ -30,7 +30,6 @@ import {
   requestSettlement,
   denySettlement,
   removeConnection,
-  setAutoApprove,
 } from "@/utils/transactionActions";
 import BalanceSummary from "@/components/BalanceSummary";
 import TransactionForm from "@/components/TransactionForm";
@@ -41,7 +40,7 @@ import SettleModal from "@/components/SettleModal";
 import ForgiveModal from "@/components/ForgiveModal";
 import PairOptionsMenu from "@/components/PairOptionsMenu";
 import CsvImportModal from "@/components/CsvImportModal";
-import ToggleSwitch from "@/components/ToggleSwitch";
+import AutoApproveCard from "@/components/AutoApproveCard";
 import { EditPendingTransactionValues } from "@/components/EditPendingTransactionForm";
 import toast from "react-hot-toast";
 
@@ -246,19 +245,6 @@ export default function PairDetailPage() {
     }
   }
 
-  async function handleToggleAutoApprove(enabled: boolean) {
-    try {
-      await setAutoApprove(pair!.id, enabled);
-      toast.success(
-        enabled
-          ? `Transactions with ${partnerName} will now be applied automatically`
-          : "Auto-approve turned off"
-      );
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update auto-approve setting");
-    }
-  }
-
   async function handleUnarchive(tx: Transaction) {
     try {
       await unarchiveTransaction(pair!.id, tx.id);
@@ -335,22 +321,7 @@ export default function PairDetailPage() {
         )}
       </div>
 
-      {/* Auto-approve setting */}
-      {isActive && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-gray-700">Auto-approve transactions</p>
-            <p className="text-xs text-gray-400 mt-0.5">
-              New transactions with {partnerName} are applied immediately — neither of you needs to approve them.
-            </p>
-          </div>
-          <ToggleSwitch
-            checked={pair.autoApprove === true}
-            onChange={handleToggleAutoApprove}
-            label="Auto-approve transactions"
-          />
-        </div>
-      )}
+      {isActive && <AutoApproveCard pair={pair} userId={user!.uid} partnerName={partnerName} />}
 
       {/* Settle button */}
       {isActive && pair.balance !== 0 && !hasPendingSettlement && (

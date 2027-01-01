@@ -7,15 +7,16 @@ A real-time Next.js app for tracking shared balances. Firebase Authentication an
 ## What it supports
 
 - Email/password, Google and Apple sign-in.
-- Expiring, single-use invitations. Invitation links take the recipient through sign-in or account creation, then only the invited email can accept.
+- Expiring, single-use invitations. The sender and recipient must verify their email addresses. An invitation link takes the recipient through sign-in or account creation and verification before they accept.
 - Pending transaction approval, disputes, settlements, forgiveness, archives, and live balances.
+- Shared auto-approve requires agreement from both contacts. While a request is pending, new transactions still require review. Either person can turn it off immediately. Existing settings without both consents are off.
 - Resend notifications for invitations, new transaction requests, and resolutions. Users can opt out of nonessential transaction and resolution emails in Settings.
 - CSV import with auto-detection, column mapping, previews, validation, duplicate detection, chunked progress, and an import result summary.
 - CSV exports for spreadsheet use and complete JSON exports that preserve pair, transaction, relationship, and status identifiers.
 
 ## Email and invitation design
 
-The browser never sends an arbitrary address or message to the email endpoint. It submits an authenticated Firebase ID token and a resource ID; the server verifies the token with Firebase Admin, derives the recipient and content from Firestore, and then sends with Resend.
+The browser sends a Firebase ID token and resource ID to the email endpoint. Firebase Admin verifies the token. The server derives the message from the stored invitation or transaction and uses the Firebase Authentication account address for transaction notifications.
 
 Each email event is reserved in the server-only `notificationDeliveries` collection before it is sent. Repeated browser requests return the prior result rather than sending again. If Resend reports an error, the transaction or invitation remains saved, the delivery is recorded as failed, and it is not automatically retried—this deliberately favors avoiding duplicate mail when a provider request has an uncertain outcome.
 

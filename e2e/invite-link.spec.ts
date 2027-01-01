@@ -6,6 +6,7 @@ import {
   createPair,
   createUserProfile,
   loginViaUI,
+  verifyEmailViaUI,
 } from "./helpers";
 
 async function setupInvite(
@@ -83,6 +84,8 @@ test.describe("Invitation links", () => {
     await page.getByRole("button", { name: "Create account" }).click();
 
     await expect(page).toHaveURL(`/invite/${inviteId}`);
+    await expect(page.getByRole("button", { name: "Accept invitation" })).toHaveCount(0);
+    await verifyEmailViaUI(page, "bob@link-test.com");
     await expect(page.getByText("Alice invited you")).toBeVisible({ timeout: 8_000 });
     await page.getByRole("button", { name: "Accept invitation" }).click();
     await expect(page).toHaveURL(`/pair/${pairId}`);

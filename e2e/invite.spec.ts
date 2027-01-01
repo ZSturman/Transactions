@@ -7,6 +7,7 @@ import {
   createInvite,
   captureEmailCalls,
   registerViaUI,
+  verifyEmailViaUI,
   loginViaUI,
 } from "./helpers";
 
@@ -23,6 +24,7 @@ test.describe("Invite flow", () => {
       email: "alice@invite-test.com",
       password: "password123",
     });
+    await verifyEmailViaUI(page, "alice@invite-test.com");
 
     // Mock the server notification request so the invite email doesn't actually send
     const { calls } = captureEmailCalls(page);
@@ -225,6 +227,7 @@ test.describe("Invite flow", () => {
       email: "solo@invite-test.com",
       password: "password123",
     });
+    await verifyEmailViaUI(page, "solo@invite-test.com");
 
     await page.getByRole("button", { name: "+ Transaction" }).first().click();
     await page.getByRole("button", { name: "+ Connect with someone new" }).click();
@@ -232,8 +235,7 @@ test.describe("Invite flow", () => {
     await page.getByPlaceholder("0.00").fill("25");
     await page.getByRole("button", { name: "Send Invite & Record Transaction" }).click();
 
-    await expect(page.locator("[role='status']")).toBeVisible({ timeout: 8_000 });
-    await expect(page.getByText("You can't invite yourself")).toBeVisible();
+    await expect(page.getByText("You can't invite yourself")).toBeVisible({ timeout: 8_000 });
   });
 
   test("the sender can cancel a sent invite and its queued transaction", async ({ page }) => {
@@ -242,6 +244,7 @@ test.describe("Invite flow", () => {
       email: "alice@cancel-invite-test.com",
       password: "password123",
     });
+    await verifyEmailViaUI(page, "alice@cancel-invite-test.com");
 
     const permissionErrors: string[] = [];
     page.on("console", (message) => {

@@ -40,12 +40,10 @@ service cloud.firestore {
         && request.auth.uid in getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.users;
     }
 
-    // iOS 1.0.0 and 1.1.0 change a balance without naming the entry behind it,
-    // and record an invitation's entry under a random ID. Both are accepted only
-    // until this date, which enforces itself. Newer clients never need it.
-    // tests/rules-security.cjs (in mobile/) checks both sides of the date.
-    function releasedAppsStillSupported() {
-      return request.time < timestamp.date(2027, 1, 15);
+    // Anyone can register an address they don't own, so an email only identifies
+    // its owner once Firebase has verified it.
+    function hasVerifiedEmail() {
+      return signedIn() && request.auth.token.get('email_verified', false) == true;
     }
 
     function pairBefore(pairId) {
@@ -60,9 +58,9 @@ service cloud.firestore {
       return amount is number && amount > 0 && amount < 1000000000000;
     }
 
-    // Clients round to cents at different points, so compare within one.
+    // A balance may use the exact result or its canonical cent rounding.
     function sameMoney(a, b) {
-      return a is number && b is number && a - b < 0.01 && b - a < 0.01;
+      return a is number && b is number && (a == b || a == math.round(b * 100) / 100.0);
     }
 
     // Positive balances are owed to users[0]. A payment is owed to its creator;
@@ -79,20 +77,44 @@ service cloud.firestore {
       return tx.resolvedAt == request.time
         && isPositiveAmount(tx.amount)
         && sameMoney(pairAfter(pairId).balance, balanceWith(tx, pairBefore(pairId)))
-        && (pairAfter(pairId).get('lastTransactionId', '') == txId
-          || (releasedAppsStillSupported()
-            && pairAfter(pairId).get('lastTransactionId', '') == pairBefore(pairId).get('lastTransactionId', '')));
+        && pairAfter(pairId).get('lastTransactionId', '') == txId;
     }
 
     // The entry's own rule above checks the amount; this ties the balance to it.
+    // iOS 1.0.0 and 1.1.0 don't name the entry, which can't be told apart from
+    // tampering, so their balance changes are refused.
     function balanceFollowsApprovedEntry(pairId) {
       return request.resource.data.balance is number
+        && request.resource.data.get('lastTransactionId', '') != ''
+        && getAfter(/databases/$(database)/documents/pairs/$(pairId)/transactions/$(request.resource.data.lastTransactionId)).data.status == 'approved'
+        && getAfter(/databases/$(database)/documents/pairs/$(pairId)/transactions/$(request.resource.data.lastTransactionId)).data.resolvedAt == request.time;
+    }
+
+    // Auto-approve needs both people. autoApproveConsents lists who agreed, and
+    // autoApprove alone (all that older versions wrote) turns nothing on.
+    function autoApproveIsActive(pair) {
+      return pair.get('autoApprove', false) == true
+        && pair.users[0] in pair.get('autoApproveConsents', [])
+        && pair.users[1] in pair.get('autoApproveConsents', []);
+    }
+
+    function changesAutoApprove() {
+      let on = request.resource.data.get('autoApprove', false);
+      let before = resource.data.get('autoApproveConsents', []);
+      let after = request.resource.data.get('autoApproveConsents', []);
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['autoApprove', 'autoApproveConsents', 'updatedAt'])
         && (
-          (request.resource.data.get('lastTransactionId', '') != ''
-            && getAfter(/databases/$(database)/documents/pairs/$(pairId)/transactions/$(request.resource.data.lastTransactionId)).data.status == 'approved'
-            && getAfter(/databases/$(database)/documents/pairs/$(pairId)/transactions/$(request.resource.data.lastTransactionId)).data.resolvedAt == request.time)
-          || (releasedAppsStillSupported()
-            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastTransactionId']))
+          // Either person withdraws, declines or turns it off.
+          (on == false && (after == [] || after == before))
+          // Ask the partner. This never counts as their agreement.
+          || (on == false && after == [request.auth.uid])
+          // Agree to the partner's open request.
+          || (on == true
+            && resource.data.get('autoApprove', false) == false
+            && before.size() == 1
+            && before[0] != request.auth.uid
+            && after == [before[0], request.auth.uid])
         );
     }
 
@@ -102,25 +124,44 @@ service cloud.firestore {
       return !invite.keys().hasAll(['expiresAt']) || request.time < invite.expiresAt;
     }
 
-    function recipientCompletesPendingPair() {
+    function acceptsLinkedInvite(pairId, inviteId) {
+      let path = /databases/$(database)/documents/invites/$(inviteId);
+      let invite = get(path).data;
+      return invite.pairId == pairId
+        && invite.fromUid == resource.data.users[0]
+        && invite.toEmail == request.auth.token.email
+        && invite.status == 'pending'
+        && inviteHasNotExpired(invite)
+        && getAfter(path).data.status == 'accepted'
+        && getAfter(path).data.acceptedBy == request.auth.uid
+        && (invite.get('pendingTransaction', null) == null
+          || getAfter(/databases/$(database)/documents/pairs/$(pairId)/transactions/$(inviteId)).data.createdAt == request.time);
+    }
+
+    function recipientCompletesPendingPair(pairId) {
       return signedIn()
+        && hasVerifiedEmail()
         && resource.data.status == 'pending'
+        && resource.data.users[1] == ''
+        && pairAvailable(resource.data)
         && request.auth.token.email == resource.data.userEmails[1]
         && request.resource.data.status == 'active'
-        && request.resource.data.users[0] == resource.data.users[0]
-        && request.resource.data.users[1] == request.auth.uid
-        && request.resource.data.userEmails[0] == resource.data.userEmails[0]
-        && request.resource.data.userEmails[1] == request.auth.token.email
+        && request.resource.data.users == [resource.data.users[0], request.auth.uid]
+        && request.resource.data.userEmails == resource.data.userEmails
+        && request.resource.data.userNames is list
+        && request.resource.data.userNames.size() == 2
         && request.resource.data.userNames[0] == resource.data.userNames[0]
+        && request.resource.data.acceptedInviteId is string
+        && acceptsLinkedInvite(pairId, request.resource.data.acceptedInviteId)
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['users', 'userEmails', 'userNames', 'status', 'updatedAt']);
+          .hasOnly(['users', 'userEmails', 'userNames', 'status', 'updatedAt', 'acceptedInviteId']);
     }
 
     function memberUpdatesActivePair(pairId) {
       return isActiveMember(resource.data)
         && request.resource.data.status == 'active'
         && (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['autoApprove', 'updatedAt'])
+          changesAutoApprove()
           || (request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['balance', 'lastTransactionId', 'updatedAt'])
             && balanceFollowsApprovedEntry(pairId))
@@ -230,8 +271,9 @@ service cloud.firestore {
         && pairBefore(pairId).status == 'pending'
         && pairAfter(pairId).status == 'active'
         && pairAfter(pairId).users[1] == request.auth.uid
+        && pairAfter(pairId).acceptedInviteId == txId
         && tx.createdBy == pairAfter(pairId).users[0]
-        && (matchesInvite(tx, pairId, txId) || releasedAppsStillSupported());
+        && matchesInvite(tx, pairId, txId);
     }
 
     function matchesInvite(tx, pairId, inviteId) {
@@ -241,46 +283,55 @@ service cloud.firestore {
         && invite.status == 'pending'
         && invite.pendingTransaction.amount == tx.amount
         && invite.pendingTransaction.type == tx.type
-        && invite.pendingTransaction.description == tx.description;
+        && invite.pendingTransaction.description == tx.description
+        && invite.pendingTransaction.get('split', null) == tx.get('split', null);
     }
 
     function createsOwnApprovedEntry(tx, pairId, txId) {
       return tx.status == 'approved'
         && tx.createdBy == request.auth.uid
         && isActiveMemberAfter(pairId)
-        && ((tx.type in ['payment', 'request'] && pairBefore(pairId).get('autoApprove', false) == true)
+        && ((tx.type in ['payment', 'request'] && autoApproveIsActive(pairBefore(pairId)))
           || (tx.type == 'forgiveness' && isOwedAtLeast(tx, pairBefore(pairId))))
         && movesBalanceOnce(tx, pairId, txId);
     }
 
     function isOwedAtLeast(tx, pair) {
-      return tx.amount < (tx.createdBy == pair.users[0] ? pair.balance : -pair.balance) + 0.01;
+      return tx.amount <= (tx.createdBy == pair.users[0] ? pair.balance : -pair.balance);
     }
 
     // ─── Users ──────────────────────────────────────────
     match /users/{userId} {
       // Names and emails a partner needs are copied into the shared connection.
       allow read: if signedIn() && request.auth.uid == userId;
-      allow create: if notDeleting() && (signedIn() && request.auth.uid == userId);
-      allow update: if notDeleting() && (signedIn() && request.auth.uid == userId);
+      // The address must be the account's own.
+      allow create: if notDeleting() && request.auth.uid == userId
+        && request.resource.data.get('email', '') == request.auth.token.get('email', '');
+      allow update: if notDeleting() && request.auth.uid == userId
+        && (request.resource.data.get('email', '') == request.auth.token.get('email', '')
+          || request.resource.data.get('email', '') == resource.data.get('email', ''));
     }
 
     // ─── Pairs ──────────────────────────────────────────
     match /pairs/{pairId} {
       allow read: if signedIn()
         && (request.auth.uid in resource.data.users
-            || request.auth.token.email in resource.data.userEmails);
+            || (resource.data.status == 'pending' && hasVerifiedEmail()
+              && resource.data.userEmails[1] == request.auth.token.email));
 
       // A new pending pair has one authenticated sender and one empty slot.
-      allow create: if notDeleting() && (signedIn()
-        && request.auth.uid == request.resource.data.users[0]
+      allow create: if notDeleting() && (hasVerifiedEmail()
+        && request.resource.data.users == [request.auth.uid, '']
+        && request.resource.data.userEmails is list
+        && request.resource.data.userEmails.size() == 2
         && request.auth.token.email == request.resource.data.userEmails[0]
-        && request.resource.data.users[1] == ''
+        && request.auth.token.email != request.resource.data.userEmails[1]
         && request.resource.data.balance == 0
-        && request.resource.data.get('autoApprove', false) == false
+        && request.resource.data.keys().hasOnly(['users', 'userEmails', 'userNames', 'balance',
+          'currency', 'status', 'createdAt', 'updatedAt'])
         && request.resource.data.status == 'pending');
 
-      allow update: if notDeleting() && (recipientCompletesPendingPair()
+      allow update: if notDeleting() && (recipientCompletesPendingPair(pairId)
         || memberUpdatesActivePair(pairId)
         || memberRemovesSettledPair());
 
@@ -329,13 +380,17 @@ service cloud.firestore {
     match /invites/{inviteId} {
       allow read: if signedIn()
         && (resource.data.fromUid == request.auth.uid
-            || resource.data.toEmail == request.auth.token.email);
+            || (hasVerifiedEmail() && resource.data.toEmail == request.auth.token.email));
 
       // The pair and invitation are written together, binding the email in
       // both records. The application sets an expiration no more than 8 days
       // away (7 days in the UI) to tolerate small client clock differences.
       allow create: if notDeleting() && (signedIn()
+        && hasVerifiedEmail()
         && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.fromEmail == request.auth.token.email
+        && request.resource.data.fromName is string
+        && request.resource.data.fromName.size() <= 200
         && request.resource.data.toEmail != request.auth.token.email
         && request.resource.data.status == 'pending'
         && request.resource.data.expiresAt > request.time
@@ -348,15 +403,25 @@ service cloud.firestore {
       allow update: if notDeleting() && (signedIn()
         && resource.data.status == 'pending'
         && inviteHasNotExpired(resource.data)
+        && hasVerifiedEmail()
         && resource.data.toEmail == request.auth.token.email
         && request.resource.data.status == 'accepted'
         && request.resource.data.acceptedBy == request.auth.uid
+        && request.resource.data.acceptedAt == request.time
+        && pairBefore(resource.data.pairId).status == 'pending'
+        && pairAfter(resource.data.pairId).acceptedInviteId == inviteId
+        && pairAfter(resource.data.pairId).status == 'active'
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['status', 'acceptedBy', 'acceptedAt']));
 
       allow delete: if notDeleting() && (signedIn()
         && resource.data.fromUid == request.auth.uid
         && resource.data.status == 'pending');
+    }
+
+    // Oldest supported app version. Only the server writes it.
+    match /config/{platform} {
+      allow get: if true;
     }
 
     // notificationDeliveries are server-only audit/idempotency records.

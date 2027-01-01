@@ -11,7 +11,7 @@ import toast from "react-hot-toast";
 
 /** A small, standalone invite form retained for surfaces that only need a connection. */
 export default function InviteForm({ onClose }: { onClose: () => void }) {
-  const { user, profile } = useAuth();
+  const { user, profile, emailVerified } = useAuth();
   const { pairs } = usePairs();
   const [email, setEmail] = useState("");
   const [currency, setCurrency] = useState(profile?.currency || "USD");
@@ -20,6 +20,10 @@ export default function InviteForm({ onClose }: { onClose: () => void }) {
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!user || !profile || !user.email) return;
+    if (!emailVerified) {
+      toast.error("Verify your email before inviting someone. Your dashboard can send the link.");
+      return;
+    }
     const toEmail = email.toLowerCase().trim();
     if (toEmail === user.email.toLowerCase()) {
       toast.error("You can't invite yourself");

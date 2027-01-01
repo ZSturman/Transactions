@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import type { DecodedIdToken } from "firebase-admin/auth";
 import { Resend } from "resend";
 import {
   FirebaseAdminUnavailableError,
@@ -99,11 +100,10 @@ function parseBody(value: unknown): SendEmailBody | null {
   return null;
 }
 
-async function verifyActor(request: NextRequest): Promise<string | null> {
+async function verifyActor(request: NextRequest): Promise<DecodedIdToken | null> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) return null;
-  const decoded = await getAdminAuth().verifyIdToken(token);
-  return decoded.uid;
+  return getAdminAuth().verifyIdToken(token);
 }
 
 async function profileFor(uid: string) {
@@ -117,14 +117,17 @@ function isExpired(expiresAt: unknown): boolean {
 
 async function buildInviteDelivery(
   body: Extract<SendEmailBody, { type: "invite" }>,
-  actorUid: string,
+  actor: DecodedIdToken,
   request: NextRequest
 ): Promise<Delivery | null> {
   const inviteSnap = await getAdminDb().collection("invites").doc(body.inviteId).get();
   if (!inviteSnap.exists) return null;
   const invite = inviteSnap.data() ?? {};
   if (
-    invite.fromUid !== actorUid ||
+    invite.fromUid !== actor.uid ||
+    actor.email_verified !== true ||
+    !actor.email ||
+    invite.fromEmail !== actor.email.toLowerCase() ||
     invite.status !== "pending" ||
     isExpired(invite.expiresAt) ||
     typeof invite.toEmail !== "string"
@@ -187,6 +190,13 @@ async function buildTransactionDelivery(
   if (typeof recipientUid !== "string" || recipientIndex === -1 || recipientUid === actorUid) return null;
 
   const recipientProfile = await profileFor(recipientUid);
+  // People can edit their own profile, so the address comes from their account.
+  const recipientEmail = await getAdminAuth()
+    .getUser(recipientUid)
+    .then((account) => account.emailVerified ? account.email ?? "" : "", (error: unknown) => {
+      if ((error as { code?: string }).code === "auth/user-not-found") return "";
+      throw error;
+    });
   const preferences = (recipientProfile.notificationPreferences ?? {}) as Record<string, unknown>;
   const preferenceEnabled =
     body.type === "transaction"
@@ -225,7 +235,7 @@ async function buildTransactionDelivery(
 
   return {
     id: `${body.type}_${body.pairId}_${body.transactionId}`,
-    toEmail: String(recipientProfile.email || userEmails[recipientIndex] || ""),
+    toEmail: recipientEmail,
     toName,
     fromName,
     subject:
@@ -238,7 +248,7 @@ async function buildTransactionDelivery(
         : `Transaction ${isApproved ? "approved" : "disputed"}: ${amount}`,
     message,
     actionUrl: `${appUrl(request)}/pair/${encodeURIComponent(body.pairId)}`,
-    preferenceEnabled: preferenceEnabled && Boolean(recipientProfile.email || userEmails[recipientIndex]),
+    preferenceEnabled: preferenceEnabled && Boolean(recipientEmail),
   };
 }
 
@@ -275,21 +285,21 @@ export async function POST(request: NextRequest) {
   }
   if (!body) return NextResponse.json({ reason: "invalid_request" }, { status: 400 });
 
-  let actorUid: string | null;
+  let actor: DecodedIdToken | null;
   try {
-    actorUid = await verifyActor(request);
+    actor = await verifyActor(request);
   } catch (error) {
     if (error instanceof FirebaseAdminUnavailableError) {
       return NextResponse.json({ skipped: true, reason: "email_not_configured" }, { status: 202 });
     }
     return NextResponse.json({ reason: "invalid_auth" }, { status: 401 });
   }
-  if (!actorUid) return NextResponse.json({ reason: "missing_auth" }, { status: 401 });
+  if (!actor) return NextResponse.json({ reason: "missing_auth" }, { status: 401 });
 
   const delivery =
     body.type === "invite"
-      ? await buildInviteDelivery(body, actorUid, request)
-      : await buildTransactionDelivery(body, actorUid, request);
+      ? await buildInviteDelivery(body, actor, request)
+      : await buildTransactionDelivery(body, actor.uid, request);
   if (!delivery) return NextResponse.json({ skipped: true, reason: "resource_unavailable" }, { status: 202 });
 
   const claimed = await claimDelivery(delivery);

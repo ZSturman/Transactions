@@ -1,11 +1,13 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const firestoreProbe = "http://127.0.0.1:8080/";
+const emulatorProbes = ["http://127.0.0.1:8080/", "http://127.0.0.1:9099/"];
 const healthPort = 4010;
 const firebase = spawn(
-  process.platform === "win32" ? "npx.cmd" : "npx",
-  ["firebase", "emulators:start", "--only", "auth,firestore", "--project", "demo-test"],
+  process.execPath,
+  [fileURLToPath(new URL("../node_modules/firebase-tools/lib/bin/firebase.js", import.meta.url)),
+    "emulators:start", "--only", "auth,firestore", "--project", "demo-test"],
   { stdio: ["ignore", "pipe", "pipe"] }
 );
 
@@ -29,12 +31,11 @@ process.on("SIGINT", () => stop());
 process.on("SIGTERM", () => stop());
 firebase.on("exit", (code) => stop(code ?? 1));
 
-async function waitForFirestore() {
+async function waitForEmulators() {
   while (!stopping) {
     try {
-      // A 404 is expected at the root path; receiving any HTTP response proves
-      // the emulator is accepting connections and can serve test setup calls.
-      await fetch(firestoreProbe);
+      // Any HTTP response proves that the emulator is accepting connections.
+      await Promise.all(emulatorProbes.map((url) => fetch(url)));
       healthServer = createServer((request, response) => {
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end('{"ok":true}');
@@ -51,4 +52,4 @@ async function waitForFirestore() {
   }
 }
 
-void waitForFirestore();
+void waitForEmulators();

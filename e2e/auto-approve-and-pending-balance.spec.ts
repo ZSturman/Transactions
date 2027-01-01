@@ -33,6 +33,7 @@ async function setupPair(pairId: string, autoApprove = false) {
     user2Name: "Bob",
     status: "active",
     autoApprove,
+    autoApproveConsents: autoApprove ? [userA.uid, userB.uid] : undefined,
   });
 
   return { userA, userB, pairId };
@@ -49,24 +50,34 @@ test.describe("Auto-approved contacts", () => {
     await clearAllEmulatorData();
   });
 
-  test("toggling auto-approve on a contact is easy to flip and persists", async ({ page }) => {
+  test("both contact members consent and either can turn it off", async ({ page, browser }) => {
     const { pairId } = await setupPair("aa-toggle");
     await loginViaUI(page, alice);
     await page.goto(`/pair/${pairId}`);
 
-    const toggle = page.getByRole("switch", { name: "Auto-approve transactions" });
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-
-    await toggle.click();
-    await expect(
-      page.getByText("Transactions with Bob will now be applied automatically")
-    ).toBeVisible();
-    await expect(toggle).toHaveAttribute("aria-checked", "true");
-    expect((await pairData(pairId)).autoApprove).toBe(true);
-
-    await toggle.click();
-    await expect(page.getByText("Auto-approve turned off")).toBeVisible();
+    const setting = page.getByRole("region", { name: "Auto-approve" });
+    await expect(setting).toHaveAttribute("data-state", "off");
+    await setting.getByRole("button", { name: "Ask Bob" }).click();
+    await expect(setting).toHaveAttribute("data-state", "asked");
     expect((await pairData(pairId)).autoApprove).toBe(false);
+
+    const ctxB = await browser.newContext();
+    try {
+      const pageB = await ctxB.newPage();
+      await loginViaUI(pageB, bob);
+      await pageB.goto(`/pair/${pairId}`);
+      const partnerSetting = pageB.getByRole("region", { name: "Auto-approve" });
+      await expect(partnerSetting).toHaveAttribute("data-state", "offered");
+      await partnerSetting.getByRole("button", { name: "Agree", exact: true }).click();
+      await expect(setting).toHaveAttribute("data-state", "on");
+      expect((await pairData(pairId)).autoApprove).toBe(true);
+
+      await partnerSetting.getByRole("button", { name: "Turn off" }).click();
+      await expect(setting).toHaveAttribute("data-state", "off");
+      expect((await pairData(pairId)).autoApproveConsents).toEqual([]);
+    } finally {
+      await ctxB.close();
+    }
   });
 
   test("applies a new transaction immediately without requiring the partner's approval", async ({
@@ -79,8 +90,8 @@ test.describe("Auto-approved contacts", () => {
     await page.goto(`/pair/${pairId}`);
 
     await expect(
-      page.getByRole("switch", { name: "Auto-approve transactions" })
-    ).toHaveAttribute("aria-checked", "true");
+      page.getByRole("region", { name: "Auto-approve" })
+    ).toHaveAttribute("data-state", "on");
 
     await page.getByRole("button", { name: "+ Transaction" }).click();
     await page.getByPlaceholder("0.00").fill("75");

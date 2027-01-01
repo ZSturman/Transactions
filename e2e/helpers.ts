@@ -6,17 +6,18 @@
  * the UI every time — keeping suites fast and focused.
  */
 
-import type { Page, Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 const PROJECT_ID = "demo-test";
-const FS_BASE = `http://localhost:8080/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
-const FS_EMULATOR = `http://localhost:8080/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
-const AUTH_EMULATOR = `http://localhost:9099/emulator/v1/projects/${PROJECT_ID}/accounts`;
-const AUTH_SIGNUP = `http://localhost:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key`;
+const FS_BASE = `http://127.0.0.1:8080/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+const FS_EMULATOR = `http://127.0.0.1:8080/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+const AUTH_EMULATOR = `http://127.0.0.1:9099/emulator/v1/projects/${PROJECT_ID}/accounts`;
+const AUTH_SIGNUP = `http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key`;
+const AUTH_UPDATE = `http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:update?key=demo-key`;
 const RESEND_SINK = "http://127.0.0.1:3021";
 
 // ---------------------------------------------------------------------------
@@ -171,6 +172,12 @@ export async function createAuthUser(
   if (!data.localId) {
     throw new Error(`createAuthUser failed: ${JSON.stringify(data)}`);
   }
+  const verified = await fetch(AUTH_UPDATE, {
+    method: "POST",
+    headers: { Authorization: "Bearer owner", "Content-Type": "application/json" },
+    body: JSON.stringify({ localId: data.localId, emailVerified: true }),
+  });
+  if (!verified.ok) throw new Error(`Fixture verification failed: ${verified.status}`);
   return { uid: data.localId, email };
 }
 
@@ -209,6 +216,7 @@ export async function createPair(opts: {
   status?: "active" | "pending" | "removed";
   hidden?: boolean;
   autoApprove?: boolean;
+  autoApproveConsents?: string[];
 }): Promise<void> {
   const fields: Record<string, FsValue> = {
     users: arr(str(opts.user1Id), str(opts.user2Id ?? "")),
@@ -222,6 +230,7 @@ export async function createPair(opts: {
   };
   if (opts.hidden !== undefined) fields.hidden = bool(opts.hidden);
   if (opts.autoApprove !== undefined) fields.autoApprove = bool(opts.autoApprove);
+  if (opts.autoApproveConsents) fields.autoApproveConsents = arr(...opts.autoApproveConsents.map(str));
   await patchDoc(`pairs/${opts.id}`, fields);
 }
 
@@ -383,6 +392,29 @@ export async function registerViaUI(
   await page.locator('[autocomplete="new-password"]').fill(opts.password);
   await page.getByRole("button", { name: "Create account" }).click();
   await page.waitForURL("/");
+}
+
+/** Apply the Firebase Auth emulator's verification link and refresh the UI's token. */
+export async function verifyEmailViaUI(page: Page, email: string): Promise<void> {
+  const notice = page.getByRole("region", { name: "Verify your email" });
+  await expect(notice).toBeVisible();
+  let code: string | undefined;
+  await expect.poll(async () => {
+    const response = await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJECT_ID}/oobCodes`);
+    const { oobCodes } = await response.json();
+    code = oobCodes?.find((entry: { email: string; requestType: string }) =>
+      entry.email === email && entry.requestType === "VERIFY_EMAIL"
+    )?.oobCode;
+    return code;
+  }).toBeTruthy();
+  const response = await fetch(AUTH_UPDATE, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ oobCode: code }),
+  });
+  expect(response.ok).toBe(true);
+  await notice.getByRole("button", { name: "I’ve opened it" }).click();
+  await expect(notice).toBeHidden();
 }
 
 /** Fill the login form and wait for redirect to /. */

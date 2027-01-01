@@ -3,6 +3,7 @@ import {
   clearAllEmulatorData,
   getCapturedEmails,
   registerViaUI,
+  verifyEmailViaUI,
 } from "./helpers";
 
 function trackFirebaseFailures(page: import("@playwright/test").Page) {
@@ -41,6 +42,7 @@ test.describe("Server-delivered invitation emails", () => {
       email: senderEmail,
       password: "password123",
     });
+    await verifyEmailViaUI(page, senderEmail);
 
     await page.getByRole("button", { name: "+ Transaction" }).first().click();
     await page.getByRole("button", { name: "+ Connect with someone new" }).click();
@@ -75,6 +77,7 @@ test.describe("Server-delivered invitation emails", () => {
       await recipientPage.locator('[autocomplete="new-password"]').fill("password123");
       await recipientPage.getByRole("button", { name: "Create account" }).click();
       await expect(recipientPage).toHaveURL(`/invite/${inviteId}`);
+      await verifyEmailViaUI(recipientPage, recipientEmail);
       await expect(recipientPage.getByText("Alice invited you")).toBeVisible({ timeout: 8_000 });
       await recipientPage.getByRole("button", { name: "Accept invitation" }).click();
       await expect(recipientPage).toHaveURL(/\/pair\/[^/]+$/);

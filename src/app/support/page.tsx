@@ -22,8 +22,13 @@ export default function SupportPage() {
       </p>
       <p>
         Pending transactions do not change confirmed balances until approval.
-        Settlement requires partner approval even when auto-approve is enabled.
-        Invitation links must be accepted using the recipient’s email address.
+        Invitation links must be accepted using the recipient’s verified email
+        address.
+      </p>
+      <p>
+        Auto-approve works only after both people agree to it. Until then, and
+        as soon as either person turns it off, new transactions need approval.
+        Settling up always needs approval.
       </p>
     </PublicInfo>
   );

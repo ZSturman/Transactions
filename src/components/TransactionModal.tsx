@@ -32,7 +32,7 @@ interface TransactionModalProps {
 type Step = "pick-person" | "fill-transaction";
 
 export default function TransactionModal({ pairs, onClose, initialPair }: TransactionModalProps) {
-  const { user, profile } = useAuth();
+  const { user, profile, emailVerified } = useAuth();
   const [step, setStep] = useState<Step>(initialPair ? "fill-transaction" : "pick-person");
   const [selectedPair, setSelectedPair] = useState<Pair | null>(initialPair ?? null);
   const [showNewPersonForm, setShowNewPersonForm] = useState(false);
@@ -57,6 +57,10 @@ export default function TransactionModal({ pairs, onClose, initialPair }: Transa
 
   async function handleSendInvite(e: React.FormEvent) {
     e.preventDefault();
+    if (!emailVerified) {
+      toast.error("Verify your email before inviting someone. Your dashboard can send the link.");
+      return;
+    }
     const normalizedEmail = newEmail.toLowerCase().trim();
 
     if (normalizedEmail === user!.email?.toLowerCase()) {

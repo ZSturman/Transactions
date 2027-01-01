@@ -12,6 +12,7 @@ import {
   loginViaUI,
   registerViaUI,
   trackFirebaseFailures,
+  verifyEmailViaUI,
 } from "./helpers";
 
 const alice = { email: "alice@pair-lifecycle.test", password: "password123" };
@@ -554,6 +555,7 @@ test.describe("Pair lifecycle and Firebase permissions", () => {
       email: "alice@no-recipient.test",
       password: "password123",
     });
+    await verifyEmailViaUI(page, "alice@no-recipient.test");
 
     // A newly registered account renders matching dashboard controls in the
     // header and empty-state card. Both launch the same modal.

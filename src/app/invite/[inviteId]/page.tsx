@@ -6,14 +6,15 @@ import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/contexts/AuthContext";
 import { Invite } from "@/types";
+import VerifyEmailNotice from "@/components/VerifyEmailNotice";
 import { isInviteExpired, useInvites } from "@/hooks/useInvites";
 
-type PageState = "loading" | "ready" | "expired" | "unavailable" | "accepting";
+type PageState = "loading" | "unverified" | "ready" | "expired" | "unavailable" | "accepting";
 
 export default function InvitationPage() {
   const params = useParams<{ inviteId: string }>();
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, emailVerified } = useAuth();
   const { acceptInvite } = useInvites();
   const [invite, setInvite] = useState<Invite | null>(null);
   const [state, setState] = useState<PageState>("loading");
@@ -60,7 +61,13 @@ export default function InvitationPage() {
       };
     }
 
+    if (!emailVerified) {
+      setState("unverified");
+      return;
+    }
+
     let mounted = true;
+    setState("loading");
     async function load() {
       try {
         const snapshot = await getDoc(doc(db, "invites", inviteId));
@@ -95,7 +102,7 @@ export default function InvitationPage() {
     return () => {
       mounted = false;
     };
-  }, [authLoading, user, inviteId, router, continueTo]);
+  }, [authLoading, user, emailVerified, inviteId, router, continueTo]);
 
   async function handleAccept() {
     if (!invite) return;
@@ -115,6 +122,11 @@ export default function InvitationPage() {
       <section className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-7 shadow-sm text-center">
         <h1 className="text-2xl font-bold text-blue-600">Transactions</h1>
         {state === "loading" && <p className="mt-5 text-sm text-gray-500">Checking your invitation…</p>}
+        {state === "unverified" && (
+          <div className="mt-5">
+            <VerifyEmailNotice />
+          </div>
+        )}
         {state === "ready" || state === "accepting" ? (
           <>
             <h2 className="mt-5 text-lg font-semibold">{invite?.fromName} invited you</h2>

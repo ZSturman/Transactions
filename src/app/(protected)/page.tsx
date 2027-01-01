@@ -6,6 +6,7 @@ import { usePairs } from "@/hooks/usePairs";
 import { useInvites } from "@/hooks/useInvites";
 import { useAllTransactions } from "@/hooks/useAllTransactions";
 import { formatAmount } from "@/utils/currency";
+import VerifyEmailNotice from "@/components/VerifyEmailNotice";
 import PairCard from "@/components/PairCard";
 import TransactionModal from "@/components/TransactionModal";
 import TransactionTable from "@/components/TransactionTable";
@@ -211,6 +212,8 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <VerifyEmailNotice />
+
       {/* ── Pending Invites Banner ── */}
       {pendingInvites.length > 0 && (
         <div className="rounded-2xl border-2 border-blue-400 bg-blue-50 p-4">

@@ -15,6 +15,7 @@ import { db } from "@/lib/firebase";
 import { Pair, SplitDetails, Transaction, TransactionType } from "@/types";
 import { sendResolvedEmail, sendTransactionEmail } from "@/lib/email";
 import { transactionEventDate } from "@/utils/transactionDate";
+import { AutoApproveState, autoApproveState } from "@/utils/autoApprove";
 
 /**
  * Rules check each balance change against its entry. When the other person's
@@ -74,7 +75,7 @@ export async function createTransaction(
   input: NewTransactionInput,
 ): Promise<{ id: string; autoApproved: boolean }> {
   const txRef = doc(collection(db, "pairs", pair.id, "transactions"));
-  const autoApprove = pair.autoApprove === true;
+  const autoApprove = autoApproveState(pair, userId) === "on";
 
   const baseFields = {
     pairId: pair.id,
@@ -96,6 +97,7 @@ export async function createTransaction(
   }
 
   let newBalance = 0;
+  let applied = true;
   await runBalanceTransaction(async (firestoreTransaction) => {
     const pairRef = doc(db, "pairs", pair.id);
     const pairSnap = await firestoreTransaction.get(pairRef);
@@ -103,6 +105,17 @@ export async function createTransaction(
     const pairData = pairSnap.data();
     if (pairData.status !== "active")
       throw new Error("This connection is no longer active");
+
+    // Your partner may have just turned it off. Ask for approval instead.
+    applied = autoApproveState(pairData as Pair, userId) === "on";
+    if (!applied) {
+      firestoreTransaction.set(txRef, {
+        ...baseFields,
+        status: "pending",
+        createdAt: serverTimestamp(),
+      });
+      return;
+    }
 
     const creatorIdx = pairData.users.indexOf(userId);
     const balanceDelta =
@@ -128,6 +141,8 @@ export async function createTransaction(
     });
   });
 
+  if (!applied) return { id: txRef.id, autoApproved: false };
+
   await writeBalanceSnapshot(pair.id, newBalance, "auto-approved", userId, {
     id: txRef.id,
     ...baseFields,
@@ -137,14 +152,39 @@ export async function createTransaction(
   return { id: txRef.id, autoApproved: true };
 }
 
-/** Turn this contact's auto-approve setting on or off. */
+/**
+ * Agree to auto-approve, or turn it off for both people. Agreeing first only
+ * asks your partner: nothing applies automatically until they agree too.
+ */
 export async function setAutoApprove(
   pairId: string,
-  enabled: boolean,
-): Promise<void> {
-  await updateDoc(doc(db, "pairs", pairId), {
-    autoApprove: enabled,
-    updatedAt: serverTimestamp(),
+  userId: string,
+  agree: boolean,
+): Promise<AutoApproveState> {
+  const pairRef = doc(db, "pairs", pairId);
+  if (!agree) {
+    await updateDoc(pairRef, {
+      autoApprove: false,
+      autoApproveConsents: [],
+      updatedAt: serverTimestamp(),
+    });
+    return "off";
+  }
+  return runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(pairRef);
+    if (!snap.exists()) throw new Error("This connection is no longer available.");
+    const pair = snap.data() as Pair;
+    const state = autoApproveState(pair, userId);
+    if (state === "on" || state === "asked") return state;
+    const accepting = state === "offered";
+    transaction.update(pairRef, {
+      autoApprove: accepting,
+      autoApproveConsents: accepting
+        ? [...(pair.autoApproveConsents ?? []), userId]
+        : [userId],
+      updatedAt: serverTimestamp(),
+    });
+    return accepting ? "on" : "asked";
   });
 }
 

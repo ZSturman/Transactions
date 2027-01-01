@@ -197,10 +197,12 @@ export async function deleteAccountData(
   >();
   const sent = await db.collection("invites").where("fromUid", "==", uid).get();
   sent.docs.forEach((d) => invitations.set(d.id, d));
-  if (user.email) {
+  // An unverified address may be someone else's, and so are its invitations.
+  const ownEmail = user.emailVerified ? user.email?.toLowerCase() : undefined;
+  if (ownEmail) {
     const received = await db
       .collection("invites")
-      .where("toEmail", "==", user.email.toLowerCase())
+      .where("toEmail", "==", ownEmail)
       .get();
     received.docs.forEach((d) => invitations.set(d.id, d));
   }
@@ -284,15 +286,17 @@ export async function deleteAccountData(
         userNames: names,
         userEmails: emails,
         deletedUsers: FieldValue.delete(),
+        autoApprove: false,
+        autoApproveConsents: FieldValue.delete(),
         status: "removed",
         updatedAt: FieldValue.serverTimestamp(),
       });
     });
   }
-  if (user.email) {
+  if (ownEmail) {
     const deliveries = await db
       .collection("notificationDeliveries")
-      .where("toEmail", "==", user.email.toLowerCase())
+      .where("toEmail", "==", ownEmail)
       .get();
     for (const delivery of deliveries.docs) await delivery.ref.delete();
   }

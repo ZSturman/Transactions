@@ -20,7 +20,7 @@ export function isInviteExpired(invite: Pick<Invite, "expiresAt">): boolean {
 }
 
 export function useInvites() {
-  const { user } = useAuth();
+  const { user, emailVerified } = useAuth();
   const [pendingInvites, setPendingInvites] = useState<Invite[]>([]);
   const [sentInvites, setSentInvites] = useState<Invite[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,15 +46,20 @@ export function useInvites() {
       where("status", "==", "pending")
     );
 
-    const unsubReceived = onSnapshot(receivedQ, (snap) => {
-      setPendingInvites(
-        snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }) as Invite)
-          .filter((invite) => !isInviteExpired(invite))
-      );
-      receivedLoaded = true;
-      if (sentLoaded) setLoading(false);
-    });
+    // The rules show received invitations only to a verified address.
+    receivedLoaded = !emailVerified;
+    if (!emailVerified) setPendingInvites([]);
+    const unsubReceived = emailVerified
+      ? onSnapshot(receivedQ, (snap) => {
+          setPendingInvites(
+            snap.docs
+              .map((d) => ({ id: d.id, ...d.data() }) as Invite)
+              .filter((invite) => !isInviteExpired(invite))
+          );
+          receivedLoaded = true;
+          if (sentLoaded) setLoading(false);
+        })
+      : () => undefined;
     const unsubSent = onSnapshot(sentQ, (snap) => {
       setSentInvites(
         snap.docs
@@ -69,10 +74,11 @@ export function useInvites() {
       unsubReceived();
       unsubSent();
     };
-  }, [user]);
+  }, [user, emailVerified]);
 
   async function acceptInvite(invite: Invite) {
     if (!user?.email) throw new Error("Sign in to accept this invitation");
+    if (!emailVerified) throw new Error("Verify your email before accepting an invitation");
     const email = user.email.toLowerCase();
     if (invite.toEmail.toLowerCase() !== email) {
       throw new Error("This invitation was sent to a different email address");
@@ -106,6 +112,7 @@ export function useInvites() {
         userEmails,
         userNames,
         status: "active",
+        acceptedInviteId: invite.id,
         updatedAt: serverTimestamp(),
       });
       transaction.update(inviteRef, {

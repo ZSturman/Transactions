@@ -5,6 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Pair } from "@/types";
 import { formatAmount } from "@/utils/currency";
 import { useTransactions } from "@/hooks/useTransactions";
+import { autoApproveState } from "@/utils/autoApprove";
 import BalanceTrendChart from "@/components/BalanceTrendChart";
 
 interface PairCardProps {
@@ -39,6 +40,9 @@ export default function PairCard({ pair }: PairCardProps) {
             )}
           </p>
           <p className="text-xs text-gray-400 truncate">{partnerEmail}</p>
+          {pair.status === "active" && autoApproveState(pair, user.uid) === "offered" && (
+            <p className="text-xs font-medium text-blue-700">Asked to turn on auto-approve</p>
+          )}
         </div>
         <div className="text-right flex-shrink-0 ml-4">
           <p

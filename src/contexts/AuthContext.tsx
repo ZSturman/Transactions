@@ -13,6 +13,7 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInWithPopup,
+  sendEmailVerification,
   signOut,
   updateProfile,
   reauthenticateWithPopup,
@@ -39,6 +40,10 @@ interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
   loading: boolean;
+  /** Invitations are matched by email, so sending or accepting one needs this. */
+  emailVerified: boolean;
+  sendVerificationEmail: () => Promise<void>;
+  checkEmailVerified: () => Promise<boolean>;
   signInEmail: (email: string, password: string) => Promise<void>;
   signUpEmail: (
     email: string,
@@ -86,6 +91,15 @@ export function useAuth() {
   return ctx;
 }
 
+/** The rules read the claim in the ID token, which can lag behind the account. */
+async function refreshEmailVerified(user: User): Promise<boolean> {
+  if (!user.emailVerified) await user.reload();
+  if (!user.emailVerified) return false;
+  const { claims } = await user.getIdTokenResult();
+  if (claims.email_verified !== true) await user.getIdToken(true);
+  return true;
+}
+
 async function ensureUserDoc(
   user: User,
   extra?: { currency?: string },
@@ -114,6 +128,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [emailVerified, setEmailVerified] = useState(false);
+
+  async function checkEmailVerified() {
+    if (!auth.currentUser) return false;
+    const verified = await refreshEmailVerified(auth.currentUser);
+    setEmailVerified(verified);
+    return verified;
+  }
+
+  async function sendVerificationEmail() {
+    if (!auth.currentUser) throw new Error("Not authenticated");
+    await sendEmailVerification(auth.currentUser);
+  }
 
   async function refreshProfile() {
     if (!auth.currentUser) return;
@@ -142,6 +169,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
+      setEmailVerified(u ? await refreshEmailVerified(u).catch(() => u.emailVerified) : false);
       if (u) {
         try {
           const p = await ensureUserDoc(u);
@@ -199,6 +227,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await cred.user.getIdToken(true);
     const p = await ensureUserDoc(cred.user, { currency });
     setProfile(p);
+    // The account already works; the dashboard offers to send this again.
+    await sendEmailVerification(cred.user).catch(() => undefined);
   }
 
   async function signInGoogle() {
@@ -283,6 +313,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         profile,
         loading,
+        emailVerified,
+        sendVerificationEmail,
+        checkEmailVerified,
         signInEmail,
         signUpEmail,
         signInGoogle,

@@ -14,6 +14,7 @@ import {
   captureEmailCalls,
   loginViaUI,
   registerViaUI,
+  verifyEmailViaUI,
 } from "./helpers";
 
 async function setupPair() {
@@ -151,6 +152,7 @@ test.describe("Email notification requests", () => {
       email: "carol@email-test.com",
       password: "password123",
     });
+    await verifyEmailViaUI(page, "carol@email-test.com");
 
     const { calls } = captureEmailCalls(page);
 

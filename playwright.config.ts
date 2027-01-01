@@ -13,7 +13,7 @@ function loadEnvFile(path: string): Record<string, string> {
   return vars;
 }
 
-const testEnv = {
+const testEnv: Record<string, string> = {
   ...loadEnvFile(resolve(__dirname, ".env.test")),
   // Route Resend through a local sink so the suite exercises the actual
   // authenticated server route and can inspect the generated email HTML.
@@ -21,6 +21,15 @@ const testEnv = {
   RESEND_BASE_URL: "http://127.0.0.1:3021",
   NEXT_PUBLIC_APP_URL: "http://localhost:3000",
 };
+if (
+  testEnv.NEXT_PUBLIC_USE_EMULATORS !== "true" ||
+  testEnv.NEXT_PUBLIC_FIREBASE_PROJECT_ID !== "demo-test" ||
+  testEnv.FIREBASE_ADMIN_PROJECT_ID !== "demo-test" ||
+  testEnv.FIREBASE_AUTH_EMULATOR_HOST !== "127.0.0.1:9099" ||
+  testEnv.FIRESTORE_EMULATOR_HOST !== "127.0.0.1:8080"
+) {
+  throw new Error("Playwright requires the checked-in demo-test emulator settings in .env.test.");
+}
 
 const chromiumExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
 
@@ -48,7 +57,7 @@ export default defineConfig({
       command: "node e2e/resend-sink.mjs",
       url: "http://127.0.0.1:3021/health",
       timeout: 30_000,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
     },
     {
       // The Firebase CLI version used locally does not expose the Emulator UI.
@@ -56,7 +65,7 @@ export default defineConfig({
       command: "node e2e/start-emulators.mjs",
       url: "http://127.0.0.1:4010/health",
       timeout: 60_000,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
     },
     {
       // Next.js dev server with test environment variables injected.
@@ -65,7 +74,7 @@ export default defineConfig({
       command: "next dev -p 3000",
       url: "http://localhost:3000",
       timeout: 120_000,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       env: testEnv,
     },
   ],

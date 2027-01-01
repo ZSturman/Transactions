@@ -159,13 +159,18 @@ export default function PairDetailPage() {
 
   async function handleForgive(amount: number, reason: string) {
     try {
-      const newPairBalance = idx === 0 ? pair!.balance - amount : pair!.balance + amount;
+      let newPairBalance = 0;
       let forgivenessTransactionId = "";
 
       await runTransaction(db, async (transaction) => {
         const pairRef = doc(db, "pairs", pair!.id);
         const txRef = doc(collection(db, "pairs", pair!.id, "transactions"));
         forgivenessTransactionId = txRef.id;
+        // This screen's balance may be out of date.
+        const current = (await transaction.get(pairRef)).data()!.balance as number;
+        if (amount > (idx === 0 ? current : -current))
+          throw new Error("The balance changed. You can only forgive what you're owed now.");
+        newPairBalance = idx === 0 ? current - amount : current + amount;
 
         transaction.set(txRef, {
           pairId: pair!.id,
@@ -178,7 +183,11 @@ export default function PairDetailPage() {
           resolvedAt: serverTimestamp(),
         });
 
-        transaction.update(pairRef, { balance: newPairBalance, updatedAt: serverTimestamp() });
+        transaction.update(pairRef, {
+          balance: newPairBalance,
+          lastTransactionId: txRef.id,
+          updatedAt: serverTimestamp(),
+        });
       });
 
       await addDoc(collection(db, "pairs", pair!.id, "balanceSnapshots"), {

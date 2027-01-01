@@ -513,8 +513,8 @@ test.describe("Pair lifecycle and Firebase permissions", () => {
     expectNoFirebaseFailures(failures, partnerFailures);
   });
 
-  test("keeps a shared pair usable after one account is deleted and labels it clearly", async ({ page, browser }) => {
-    const { pairId, userB } = await setupPair(30);
+  test("keeps the balance after one account is deleted, and closes and labels the connection", async ({ page, browser }) => {
+    const { pairId } = await setupPair(30);
     const ownerFailures = trackFirebaseFailures(page);
     await loginViaUI(page, alice);
     await page.goto(`/pair/${pairId}`);
@@ -527,17 +527,19 @@ test.describe("Pair lifecycle and Firebase permissions", () => {
       await partnerPage.goto("/settings");
       await partnerPage.getByRole("button", { name: "Danger Zone" }).click();
       await partnerPage.getByPlaceholder("Your display name").fill("Bob");
+      await partnerPage.locator('[autocomplete="current-password"]').fill(bob.password);
       await partnerPage.getByRole("button", { name: "Permanently Delete Account" }).click();
       await partnerPage.waitForURL("/login");
 
       await expect.poll(async () => {
         const pair = await pairData(pairId);
-        return Boolean((pair.deletedUsers as Record<string, unknown> | undefined)?.[userB.uid]);
-      }).toBe(true);
+        return (pair.userNames as string[])[1];
+      }).toBe("Deleted user");
 
       await page.goto(`/pair/${pairId}`);
-      await expect(page.getByText("[Deleted Account]", { exact: true })).toBeVisible({ timeout: 8_000 });
-      await expect(page.getByRole("button", { name: "Settle Balance" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Deleted user" })).toBeVisible({ timeout: 8_000 });
+      await expect(page.getByText("+$30.00").first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "Settle Balance" })).toBeHidden();
       expectNoFirebaseFailures(ownerFailures, partnerFailures);
     } finally {
       await partnerContext.close();

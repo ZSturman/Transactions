@@ -47,8 +47,11 @@ test.describe("Authentication", () => {
     await expect(page.locator("[role='status']")).toBeVisible({ timeout: 8_000 });
   });
 
-  test("unauthenticated navigation to / redirects to /login", async ({ page }) => {
+  test("signed-out visitors see the introduction, and private pages redirect to /login", async ({ page }) => {
     await page.goto("/");
+    await expect(page.getByRole("link", { name: /privacy/i }).first()).toBeVisible();
+    await expect(page).toHaveURL("/");
+    await page.goto("/settings");
     await page.waitForURL("/login");
     await expect(page).toHaveURL("/login");
   });

@@ -38,6 +38,8 @@ export interface Pair {
   autoApprove?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+  /** The approved entry behind the latest balance change. Security rules require it. */
+  lastTransactionId?: string;
   deletedUsers?: Record<string, { deletedAt: Timestamp }>;
 }
 

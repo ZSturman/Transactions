@@ -115,7 +115,8 @@ export function useInvites() {
       });
 
       if (currentInvite.pendingTransaction) {
-        const txRef = doc(collection(db, "pairs", invite.pairId, "transactions"));
+        // The rules look up the invitation by this ID to check the entry against it.
+        const txRef = doc(db, "pairs", invite.pairId, "transactions", invite.id);
         const { amount, type, description, date, split } = currentInvite.pendingTransaction;
         transaction.set(txRef, {
           pairId: invite.pairId,

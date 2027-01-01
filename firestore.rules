@@ -40,6 +40,62 @@ service cloud.firestore {
         && request.auth.uid in getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.users;
     }
 
+    // iOS 1.0.0 and 1.1.0 change a balance without naming the entry behind it,
+    // and record an invitation's entry under a random ID. Both are accepted only
+    // until this date, which enforces itself. Newer clients never need it.
+    // tests/rules-security.cjs (in mobile/) checks both sides of the date.
+    function releasedAppsStillSupported() {
+      return request.time < timestamp.date(2027, 1, 15);
+    }
+
+    function pairBefore(pairId) {
+      return get(/databases/$(database)/documents/pairs/$(pairId)).data;
+    }
+
+    function pairAfter(pairId) {
+      return getAfter(/databases/$(database)/documents/pairs/$(pairId)).data;
+    }
+
+    function isPositiveAmount(amount) {
+      return amount is number && amount > 0 && amount < 1000000000000;
+    }
+
+    // Clients round to cents at different points, so compare within one.
+    function sameMoney(a, b) {
+      return a is number && b is number && a - b < 0.01 && b - a < 0.01;
+    }
+
+    // Positive balances are owed to users[0]. A payment is owed to its creator;
+    // a request or adjustment is owed by them; forgiveness gives up their claim.
+    function balanceWith(tx, pair) {
+      return tx.type == 'settlement'
+        ? 0
+        : pair.balance + ((tx.type == 'payment') == (tx.createdBy == pair.users[0]) ? tx.amount : -tx.amount);
+    }
+
+    // An entry may become approved only in the commit that moves the balance by
+    // exactly its amount, and one balance change can't serve two entries.
+    function movesBalanceOnce(tx, pairId, txId) {
+      return tx.resolvedAt == request.time
+        && isPositiveAmount(tx.amount)
+        && sameMoney(pairAfter(pairId).balance, balanceWith(tx, pairBefore(pairId)))
+        && (pairAfter(pairId).get('lastTransactionId', '') == txId
+          || (releasedAppsStillSupported()
+            && pairAfter(pairId).get('lastTransactionId', '') == pairBefore(pairId).get('lastTransactionId', '')));
+    }
+
+    // The entry's own rule above checks the amount; this ties the balance to it.
+    function balanceFollowsApprovedEntry(pairId) {
+      return request.resource.data.balance is number
+        && (
+          (request.resource.data.get('lastTransactionId', '') != ''
+            && getAfter(/databases/$(database)/documents/pairs/$(pairId)/transactions/$(request.resource.data.lastTransactionId)).data.status == 'approved'
+            && getAfter(/databases/$(database)/documents/pairs/$(pairId)/transactions/$(request.resource.data.lastTransactionId)).data.resolvedAt == request.time)
+          || (releasedAppsStillSupported()
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastTransactionId']))
+        );
+    }
+
     function inviteHasNotExpired(invite) {
       // Existing invitations created before expirations were introduced remain
       // usable; every new invitation must carry a short-lived expiresAt value.
@@ -60,16 +116,15 @@ service cloud.firestore {
           .hasOnly(['users', 'userEmails', 'userNames', 'status', 'updatedAt']);
     }
 
-    function memberUpdatesActivePair() {
+    function memberUpdatesActivePair(pairId) {
       return isActiveMember(resource.data)
-        && resource.data.status == 'active'
         && request.resource.data.status == 'active'
-        && request.resource.data.users == resource.data.users
-        && request.resource.data.userEmails == resource.data.userEmails
-        && request.resource.data.userNames == resource.data.userNames
-        && request.resource.data.currency == resource.data.currency
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['balance', 'updatedAt', 'deletedUsers', 'autoApprove']);
+        && (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['autoApprove', 'updatedAt'])
+          || (request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['balance', 'lastTransactionId', 'updatedAt'])
+            && balanceFollowsApprovedEntry(pairId))
+        );
     }
 
     function memberRemovesSettledPair() {
@@ -85,19 +140,6 @@ service cloud.firestore {
           .hasOnly(['status', 'updatedAt']);
     }
 
-    function memberMarksRemovedPairDeletion() {
-      return isMember(resource.data)
-        && resource.data.status == 'removed'
-        && request.resource.data.status == 'removed'
-        && request.resource.data.users == resource.data.users
-        && request.resource.data.userEmails == resource.data.userEmails
-        && request.resource.data.userNames == resource.data.userNames
-        && request.resource.data.currency == resource.data.currency
-        && request.resource.data.balance == resource.data.balance
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['deletedUsers']);
-    }
-
     function preservesTransactionIdentity() {
       return request.resource.data.pairId == resource.data.pairId
         && request.resource.data.createdBy == resource.data.createdBy
@@ -105,34 +147,45 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt;
     }
 
-    function partnerResolvesPendingTransaction() {
+    // Approving never changes the entry itself.
+    function partnerApprovesPendingTransaction(pairId, txId) {
       return resource.data.status == 'pending'
         && request.auth.uid != resource.data.createdBy
-        && request.resource.data.status in ['approved', 'disputed']
-        && (
-          resource.data.type != 'settlement'
-          || request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['status', 'resolvedAt'])
-        );
+        && request.resource.data.status == 'approved'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolvedAt'])
+        && (resource.data.type != 'settlement'
+          || resource.data.balanceAtRequest == pairBefore(pairId).balance)
+        && movesBalanceOnce(request.resource.data, pairId, txId);
     }
 
-    function creatorResolvesCounterProposal() {
+    function partnerDisputesPendingTransaction() {
+      return resource.data.status == 'pending'
+        && request.auth.uid != resource.data.createdBy
+        && request.resource.data.status == 'disputed'
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(resource.data.type == 'settlement'
+            ? ['status', 'resolvedAt']
+            : ['status', 'resolvedAt', 'disputeReason', 'proposedAmount'])
+        && (!('proposedAmount' in request.resource.data)
+          || isPositiveAmount(request.resource.data.proposedAmount));
+    }
+
+    function creatorAcceptsCounterProposal(pairId, txId) {
       return resource.data.status == 'disputed'
         && request.auth.uid == resource.data.createdBy
-        && (
-          (
-            resource.data.proposedAmount != null
-            && request.resource.data.status == 'approved'
-            && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['amount', 'status', 'resolvedAt'])
-          )
-          || (
-            request.resource.data.status == 'disputed'
-            && request.resource.data.proposedAmount == null
-            && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['proposedAmount'])
-          )
-        );
+        && request.resource.data.status == 'approved'
+        && request.resource.data.amount == resource.data.proposedAmount
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['amount', 'status', 'resolvedAt'])
+        && movesBalanceOnce(request.resource.data, pairId, txId);
+    }
+
+    function creatorRejectsCounterProposal() {
+      return resource.data.status == 'disputed'
+        && request.auth.uid == resource.data.createdBy
+        && request.resource.data.status == 'disputed'
+        && request.resource.data.proposedAmount == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['proposedAmount']);
     }
 
     function memberArchivesResolvedTransaction() {
@@ -147,12 +200,67 @@ service cloud.firestore {
         && request.auth.uid == resource.data.createdBy
         && request.resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['amount', 'description', 'date']);
+          .hasOnly(['amount', 'description', 'date'])
+        && isPositiveAmount(request.resource.data.amount)
+        && resource.data.type != 'settlement';
+    }
+
+    function isNewEntry(tx, pairId) {
+      return tx.pairId == pairId
+        && tx.createdAt == request.time
+        && isPositiveAmount(tx.amount)
+        && tx.keys().hasOnly(['pairId', 'amount', 'type', 'description', 'createdBy', 'date', 'status',
+          'createdAt', 'resolvedAt', 'split', 'importFingerprint', 'importBatchId', 'balanceAtRequest']);
+    }
+
+    function createsOwnPendingEntry(tx, pairId) {
+      return tx.status == 'pending'
+        && tx.createdBy == request.auth.uid
+        && (tx.type in ['payment', 'request', 'adjustment']
+          || (tx.type == 'settlement'
+            && tx.balanceAtRequest == pairAfter(pairId).balance
+            && (tx.amount == tx.balanceAtRequest || tx.amount == -tx.balanceAtRequest)));
+    }
+
+    // Accepting an invitation records the entry its sender attached. It is the
+    // only way to write an entry in someone else's name.
+    function recordsInvitedEntry(tx, pairId, txId) {
+      return tx.status == 'pending'
+        && tx.type in ['payment', 'request']
+        && pairBefore(pairId).status == 'pending'
+        && pairAfter(pairId).status == 'active'
+        && pairAfter(pairId).users[1] == request.auth.uid
+        && tx.createdBy == pairAfter(pairId).users[0]
+        && (matchesInvite(tx, pairId, txId) || releasedAppsStillSupported());
+    }
+
+    function matchesInvite(tx, pairId, inviteId) {
+      let invite = get(/databases/$(database)/documents/invites/$(inviteId)).data;
+      return invite.pairId == pairId
+        && invite.fromUid == tx.createdBy
+        && invite.status == 'pending'
+        && invite.pendingTransaction.amount == tx.amount
+        && invite.pendingTransaction.type == tx.type
+        && invite.pendingTransaction.description == tx.description;
+    }
+
+    function createsOwnApprovedEntry(tx, pairId, txId) {
+      return tx.status == 'approved'
+        && tx.createdBy == request.auth.uid
+        && isActiveMemberAfter(pairId)
+        && ((tx.type in ['payment', 'request'] && pairBefore(pairId).get('autoApprove', false) == true)
+          || (tx.type == 'forgiveness' && isOwedAtLeast(tx, pairBefore(pairId))))
+        && movesBalanceOnce(tx, pairId, txId);
+    }
+
+    function isOwedAtLeast(tx, pair) {
+      return tx.amount < (tx.createdBy == pair.users[0] ? pair.balance : -pair.balance) + 0.01;
     }
 
     // ─── Users ──────────────────────────────────────────
     match /users/{userId} {
-      allow read: if signedIn();
+      // Names and emails a partner needs are copied into the shared connection.
+      allow read: if signedIn() && request.auth.uid == userId;
       allow create: if notDeleting() && (signedIn() && request.auth.uid == userId);
       allow update: if notDeleting() && (signedIn() && request.auth.uid == userId);
     }
@@ -168,12 +276,13 @@ service cloud.firestore {
         && request.auth.uid == request.resource.data.users[0]
         && request.auth.token.email == request.resource.data.userEmails[0]
         && request.resource.data.users[1] == ''
+        && request.resource.data.balance == 0
+        && request.resource.data.get('autoApprove', false) == false
         && request.resource.data.status == 'pending');
 
       allow update: if notDeleting() && (recipientCompletesPendingPair()
-        || memberUpdatesActivePair()
-        || memberRemovesSettledPair()
-        || memberMarksRemovedPairDeletion());
+        || memberUpdatesActivePair(pairId)
+        || memberRemovesSettledPair());
 
       allow delete: if notDeleting() && (signedIn()
         && resource.data.status == 'pending'
@@ -184,31 +293,19 @@ service cloud.firestore {
 
         // getAfter permits the invitation acceptance transaction to activate a
         // pair and create its queued transaction atomically.
-        allow create: if notDeleting() && (isWritableMemberAfter(pairId)
-          && request.resource.data.createdBy
-            in getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.users
-          && request.resource.data.pairId == pairId
-          && (
-            request.resource.data.status == 'pending'
-            || (
-              request.resource.data.status == 'approved'
-              && request.resource.data.createdBy == request.auth.uid
-              && isActiveMemberAfter(pairId)
-              && (
-                request.resource.data.type == 'forgiveness'
-                || (
-                  request.resource.data.type in ['payment', 'request']
-                  && getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.autoApprove == true
-                )
-              )
-            )
-          ));
+        allow create: if isWritableMemberAfter(pairId)
+          && isNewEntry(request.resource.data, pairId)
+          && (createsOwnPendingEntry(request.resource.data, pairId)
+            || createsOwnApprovedEntry(request.resource.data, pairId, txId)
+            || recordsInvitedEntry(request.resource.data, pairId, txId));
 
         allow update: if notDeleting() && (isActiveMember(get(/databases/$(database)/documents/pairs/$(pairId)).data)
           && preservesTransactionIdentity()
           && (
-            partnerResolvesPendingTransaction()
-            || creatorResolvesCounterProposal()
+            partnerApprovesPendingTransaction(pairId, txId)
+            || partnerDisputesPendingTransaction()
+            || creatorAcceptsCounterProposal(pairId, txId)
+            || creatorRejectsCounterProposal()
             || memberArchivesResolvedTransaction()
             || creatorEditsPendingTransaction()
           ));
@@ -220,7 +317,11 @@ service cloud.firestore {
 
       match /balanceSnapshots/{snapId} {
         allow read: if isMember(get(/databases/$(database)/documents/pairs/$(pairId)).data);
-        allow create: if notDeleting() && (isActiveMember(getAfter(/databases/$(database)/documents/pairs/$(pairId)).data));
+        allow create: if notDeleting()
+          && isActiveMember(pairAfter(pairId))
+          && request.resource.data.triggeredBy == request.auth.uid
+          && request.resource.data.timestamp == request.time
+          && sameMoney(request.resource.data.balance, pairAfter(pairId).balance);
       }
     }
 

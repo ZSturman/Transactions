@@ -16,6 +16,22 @@ import { Pair, SplitDetails, Transaction, TransactionType } from "@/types";
 import { sendResolvedEmail, sendTransactionEmail } from "@/lib/email";
 import { transactionEventDate } from "@/utils/transactionDate";
 
+/**
+ * Rules check each balance change against its entry. When the other person's
+ * change lands first, that check can refuse this one before Firestore reports a
+ * conflict, so recalculate once from the new balance.
+ */
+async function runBalanceTransaction(
+  update: Parameters<typeof runTransaction<void>>[1],
+): Promise<void> {
+  try {
+    await runTransaction(db, update);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "permission-denied") throw error;
+    await runTransaction(db, update);
+  }
+}
+
 async function writeBalanceSnapshot(
   pairId: string,
   newBalance: number,
@@ -80,7 +96,7 @@ export async function createTransaction(
   }
 
   let newBalance = 0;
-  await runTransaction(db, async (firestoreTransaction) => {
+  await runBalanceTransaction(async (firestoreTransaction) => {
     const pairRef = doc(db, "pairs", pair.id);
     const pairSnap = await firestoreTransaction.get(pairRef);
     if (!pairSnap.exists()) throw new Error("Pair not found");
@@ -107,6 +123,7 @@ export async function createTransaction(
     });
     firestoreTransaction.update(pairRef, {
       balance: newBalance,
+      lastTransactionId: txRef.id,
       updatedAt: serverTimestamp(),
     });
   });
@@ -157,7 +174,7 @@ export async function approveTransaction(
 ): Promise<void> {
   let newBalance = 0;
 
-  await runTransaction(db, async (firestoreTransaction) => {
+  await runBalanceTransaction(async (firestoreTransaction) => {
     const pairRef = doc(db, "pairs", pair.id);
     const txRef = doc(db, "pairs", pair.id, "transactions", tx.id);
     const [pairSnap, txSnap] = await Promise.all([
@@ -171,6 +188,9 @@ export async function approveTransaction(
       throw new Error("This transaction has already been resolved");
     if (currentTx.createdBy === userId)
       throw new Error("Only your partner can approve this transaction");
+    // The creator may have edited it after this screen loaded.
+    if (currentTx.amount !== tx.amount)
+      throw new Error("This amount just changed. Review it and try again.");
 
     const pairData = pairSnap.data();
     if (currentTx.type === "settlement") {
@@ -202,6 +222,7 @@ export async function approveTransaction(
 
     firestoreTransaction.update(pairRef, {
       balance: newBalance,
+      lastTransactionId: txRef.id,
       updatedAt: serverTimestamp(),
     });
     firestoreTransaction.update(txRef, {
@@ -367,7 +388,7 @@ export async function acceptCounter(
     throw new Error("This counter-proposal is no longer available");
   let newBalance = 0;
 
-  await runTransaction(db, async (firestoreTransaction) => {
+  await runBalanceTransaction(async (firestoreTransaction) => {
     const pairRef = doc(db, "pairs", pair.id);
     const txRef = doc(db, "pairs", pair.id, "transactions", tx.id);
     const [pairSnap, txSnap] = await Promise.all([
@@ -400,6 +421,7 @@ export async function acceptCounter(
 
     firestoreTransaction.update(pairRef, {
       balance: newBalance,
+      lastTransactionId: txRef.id,
       updatedAt: serverTimestamp(),
     });
     firestoreTransaction.update(txRef, {

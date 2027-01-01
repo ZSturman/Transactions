@@ -5,26 +5,37 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function notDeleting() {
+      return signedIn() && !exists(/databases/$(database)/documents/accountDeletionJobs/$(request.auth.uid));
+    }
+
+    function pairAvailable(pair) {
+      return !exists(/databases/$(database)/documents/accountDeletionJobs/$(pair.users[0]))
+        && (pair.users[1] == '' || !exists(/databases/$(database)/documents/accountDeletionJobs/$(pair.users[1])));
+    }
+
     function isMember(pair) {
       return signedIn() && request.auth.uid in pair.users;
     }
 
     function isActiveMember(pair) {
-      return isMember(pair) && pair.status == 'active';
+      return isMember(pair) && pairAvailable(pair) && pair.status == 'active';
     }
 
     function isWritableMember(pair) {
-      return isMember(pair) && pair.status in ['active', 'pending'];
+      return isMember(pair) && pairAvailable(pair) && pair.status in ['active', 'pending'];
     }
 
     function isActiveMemberAfter(pairId) {
-      return signedIn()
+      return notDeleting()
+        && pairAvailable(getAfter(/databases/$(database)/documents/pairs/$(pairId)).data)
         && getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.status == 'active'
         && request.auth.uid in getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.users;
     }
 
     function isWritableMemberAfter(pairId) {
-      return signedIn()
+      return notDeleting()
+        && pairAvailable(getAfter(/databases/$(database)/documents/pairs/$(pairId)).data)
         && getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.status in ['active', 'pending']
         && request.auth.uid in getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.users;
     }
@@ -142,8 +153,8 @@ service cloud.firestore {
     // ─── Users ──────────────────────────────────────────
     match /users/{userId} {
       allow read: if signedIn();
-      allow create: if signedIn() && request.auth.uid == userId;
-      allow update: if signedIn() && request.auth.uid == userId;
+      allow create: if notDeleting() && (signedIn() && request.auth.uid == userId);
+      allow update: if notDeleting() && (signedIn() && request.auth.uid == userId);
     }
 
     // ─── Pairs ──────────────────────────────────────────
@@ -153,27 +164,27 @@ service cloud.firestore {
             || request.auth.token.email in resource.data.userEmails);
 
       // A new pending pair has one authenticated sender and one empty slot.
-      allow create: if signedIn()
+      allow create: if notDeleting() && (signedIn()
         && request.auth.uid == request.resource.data.users[0]
         && request.auth.token.email == request.resource.data.userEmails[0]
         && request.resource.data.users[1] == ''
-        && request.resource.data.status == 'pending';
+        && request.resource.data.status == 'pending');
 
-      allow update: if recipientCompletesPendingPair()
+      allow update: if notDeleting() && (recipientCompletesPendingPair()
         || memberUpdatesActivePair()
         || memberRemovesSettledPair()
-        || memberMarksRemovedPairDeletion();
+        || memberMarksRemovedPairDeletion());
 
-      allow delete: if signedIn()
+      allow delete: if notDeleting() && (signedIn()
         && resource.data.status == 'pending'
-        && request.auth.uid == resource.data.users[0];
+        && request.auth.uid == resource.data.users[0]);
 
       match /transactions/{txId} {
         allow read: if isMember(get(/databases/$(database)/documents/pairs/$(pairId)).data);
 
         // getAfter permits the invitation acceptance transaction to activate a
         // pair and create its queued transaction atomically.
-        allow create: if isWritableMemberAfter(pairId)
+        allow create: if notDeleting() && (isWritableMemberAfter(pairId)
           && request.resource.data.createdBy
             in getAfter(/databases/$(database)/documents/pairs/$(pairId)).data.users
           && request.resource.data.pairId == pairId
@@ -191,25 +202,25 @@ service cloud.firestore {
                 )
               )
             )
-          );
+          ));
 
-        allow update: if isActiveMember(get(/databases/$(database)/documents/pairs/$(pairId)).data)
+        allow update: if notDeleting() && (isActiveMember(get(/databases/$(database)/documents/pairs/$(pairId)).data)
           && preservesTransactionIdentity()
           && (
             partnerResolvesPendingTransaction()
             || creatorResolvesCounterProposal()
             || memberArchivesResolvedTransaction()
             || creatorEditsPendingTransaction()
-          );
+          ));
 
-        allow delete: if isWritableMember(get(/databases/$(database)/documents/pairs/$(pairId)).data)
+        allow delete: if notDeleting() && (isWritableMember(get(/databases/$(database)/documents/pairs/$(pairId)).data)
           && resource.data.createdBy == request.auth.uid
-          && resource.data.status == 'pending';
+          && resource.data.status == 'pending');
       }
 
       match /balanceSnapshots/{snapId} {
         allow read: if isMember(get(/databases/$(database)/documents/pairs/$(pairId)).data);
-        allow create: if isActiveMember(getAfter(/databases/$(database)/documents/pairs/$(pairId)).data);
+        allow create: if notDeleting() && (isActiveMember(getAfter(/databases/$(database)/documents/pairs/$(pairId)).data));
       }
     }
 
@@ -222,7 +233,7 @@ service cloud.firestore {
       // The pair and invitation are written together, binding the email in
       // both records. The application sets an expiration no more than 8 days
       // away (7 days in the UI) to tolerate small client clock differences.
-      allow create: if signedIn()
+      allow create: if notDeleting() && (signedIn()
         && request.resource.data.fromUid == request.auth.uid
         && request.resource.data.toEmail != request.auth.token.email
         && request.resource.data.status == 'pending'
@@ -231,20 +242,20 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.users[0] == request.auth.uid
         && getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.users[1] == ''
         && getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.userEmails[1] == request.resource.data.toEmail
-        && getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.status == 'pending';
+        && getAfter(/databases/$(database)/documents/pairs/$(request.resource.data.pairId)).data.status == 'pending');
 
-      allow update: if signedIn()
+      allow update: if notDeleting() && (signedIn()
         && resource.data.status == 'pending'
         && inviteHasNotExpired(resource.data)
         && resource.data.toEmail == request.auth.token.email
         && request.resource.data.status == 'accepted'
         && request.resource.data.acceptedBy == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['status', 'acceptedBy', 'acceptedAt']);
+          .hasOnly(['status', 'acceptedBy', 'acceptedAt']));
 
-      allow delete: if signedIn()
+      allow delete: if notDeleting() && (signedIn()
         && resource.data.fromUid == request.auth.uid
-        && resource.data.status == 'pending';
+        && resource.data.status == 'pending');
     }
 
     // notificationDeliveries are server-only audit/idempotency records.

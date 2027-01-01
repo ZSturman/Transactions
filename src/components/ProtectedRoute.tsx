@@ -4,15 +4,21 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 
-export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
+export default function ProtectedRoute({ children, publicFallback }: {
+  children: React.ReactNode;
+  publicFallback?: React.ReactNode;
+}) {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const allowSignedOut = publicFallback !== undefined;
 
   useEffect(() => {
-    if (!loading && !user) {
+    if (!loading && !user && !allowSignedOut) {
       router.replace("/login");
     }
-  }, [user, loading, router]);
+  }, [user, loading, router, allowSignedOut]);
+
+  if (loading && allowSignedOut) return <>{publicFallback}</>;
 
   if (loading) {
     return (
@@ -22,6 +28,6 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     );
   }
 
-  if (!user) return null;
+  if (!user) return <>{publicFallback ?? null}</>;
   return <>{children}</>;
 }

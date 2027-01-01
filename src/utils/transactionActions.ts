@@ -21,9 +21,11 @@ async function writeBalanceSnapshot(
   newBalance: number,
   reason: string,
   triggeredBy: string,
-  transaction?: Transaction
+  transaction?: Transaction,
 ) {
-  const effectiveAt = transaction ? transactionEventDate(transaction) : undefined;
+  const effectiveAt = transaction
+    ? transactionEventDate(transaction)
+    : undefined;
   await addDoc(collection(db, "pairs", pairId, "balanceSnapshots"), {
     balance: newBalance,
     timestamp: serverTimestamp(),
@@ -53,7 +55,7 @@ export interface NewTransactionInput {
 export async function createTransaction(
   pair: Pair,
   userId: string,
-  input: NewTransactionInput
+  input: NewTransactionInput,
 ): Promise<{ id: string; autoApproved: boolean }> {
   const txRef = doc(collection(db, "pairs", pair.id, "transactions"));
   const autoApprove = pair.autoApprove === true;
@@ -83,12 +85,18 @@ export async function createTransaction(
     const pairSnap = await firestoreTransaction.get(pairRef);
     if (!pairSnap.exists()) throw new Error("Pair not found");
     const pairData = pairSnap.data();
-    if (pairData.status !== "active") throw new Error("This connection is no longer active");
+    if (pairData.status !== "active")
+      throw new Error("This connection is no longer active");
 
     const creatorIdx = pairData.users.indexOf(userId);
-    const balanceDelta = input.type === "payment"
-      ? (creatorIdx === 0 ? input.amount : -input.amount)
-      : (creatorIdx === 0 ? -input.amount : input.amount);
+    const balanceDelta =
+      input.type === "payment"
+        ? creatorIdx === 0
+          ? input.amount
+          : -input.amount
+        : creatorIdx === 0
+          ? -input.amount
+          : input.amount;
     newBalance = (pairData.balance || 0) + balanceDelta;
 
     firestoreTransaction.set(txRef, {
@@ -113,7 +121,10 @@ export async function createTransaction(
 }
 
 /** Turn this contact's auto-approve setting on or off. */
-export async function setAutoApprove(pairId: string, enabled: boolean): Promise<void> {
+export async function setAutoApprove(
+  pairId: string,
+  enabled: boolean,
+): Promise<void> {
   await updateDoc(doc(db, "pairs", pairId), {
     autoApprove: enabled,
     updatedAt: serverTimestamp(),
@@ -130,7 +141,7 @@ export async function setAutoApprove(pairId: string, enabled: boolean): Promise<
 export async function editTransaction(
   pairId: string,
   txId: string,
-  updates: { amount: number; description: string; date: Timestamp }
+  updates: { amount: number; description: string; date: Timestamp },
 ): Promise<void> {
   await updateDoc(doc(db, "pairs", pairId, "transactions", txId), {
     amount: updates.amount,
@@ -142,7 +153,7 @@ export async function editTransaction(
 export async function approveTransaction(
   pair: Pair,
   tx: Transaction,
-  userId: string
+  userId: string,
 ): Promise<void> {
   let newBalance = 0;
 
@@ -153,10 +164,13 @@ export async function approveTransaction(
       firestoreTransaction.get(pairRef),
       firestoreTransaction.get(txRef),
     ]);
-    if (!pairSnap.exists() || !txSnap.exists()) throw new Error("Transaction not found");
+    if (!pairSnap.exists() || !txSnap.exists())
+      throw new Error("Transaction not found");
     const currentTx = txSnap.data() as Transaction;
-    if (currentTx.status !== "pending") throw new Error("This transaction has already been resolved");
-    if (currentTx.createdBy === userId) throw new Error("Only your partner can approve this transaction");
+    if (currentTx.status !== "pending")
+      throw new Error("This transaction has already been resolved");
+    if (currentTx.createdBy === userId)
+      throw new Error("Only your partner can approve this transaction");
 
     const pairData = pairSnap.data();
     if (currentTx.type === "settlement") {
@@ -170,7 +184,9 @@ export async function approveTransaction(
         throw new Error("This settlement request is invalid");
       }
       if ((pairData.balance || 0) !== requestedBalance) {
-        throw new Error("The balance changed after this settlement was requested. Send a new request.");
+        throw new Error(
+          "The balance changed after this settlement was requested. Send a new request.",
+        );
       }
       newBalance = 0;
     } else {
@@ -188,10 +204,10 @@ export async function approveTransaction(
       balance: newBalance,
       updatedAt: serverTimestamp(),
     });
-    firestoreTransaction.update(
-      txRef,
-      { status: "approved", resolvedAt: serverTimestamp() }
-    );
+    firestoreTransaction.update(txRef, {
+      status: "approved",
+      resolvedAt: serverTimestamp(),
+    });
   });
 
   await writeBalanceSnapshot(
@@ -199,7 +215,7 @@ export async function approveTransaction(
     newBalance,
     tx.type === "settlement" ? "settlement approved" : "transaction approved",
     userId,
-    tx
+    tx,
   );
 
   await sendResolvedEmail(pair.id, tx.id);
@@ -209,7 +225,10 @@ export async function approveTransaction(
  * Create a settlement request without changing the current balance. The
  * partner must approve it before the balance is zeroed.
  */
-export async function requestSettlement(pair: Pair, userId: string): Promise<void> {
+export async function requestSettlement(
+  pair: Pair,
+  userId: string,
+): Promise<void> {
   let transactionId = "";
 
   await runTransaction(db, async (firestoreTransaction) => {
@@ -218,8 +237,10 @@ export async function requestSettlement(pair: Pair, userId: string): Promise<voi
     if (!pairSnap.exists()) throw new Error("Pair not found");
 
     const pairData = pairSnap.data();
-    if (pairData.status !== "active") throw new Error("This connection is no longer active");
-    if (!pairData.users.includes(userId)) throw new Error("You are not part of this connection");
+    if (pairData.status !== "active")
+      throw new Error("This connection is no longer active");
+    if (!pairData.users.includes(userId))
+      throw new Error("You are not part of this connection");
     const balance = pairData.balance || 0;
     if (balance === 0) throw new Error("There is no balance to settle");
 
@@ -244,7 +265,7 @@ export async function requestSettlement(pair: Pair, userId: string): Promise<voi
 export async function denySettlement(
   pair: Pair,
   tx: Transaction,
-  userId: string
+  userId: string,
 ): Promise<void> {
   await runTransaction(db, async (firestoreTransaction) => {
     const txRef = doc(db, "pairs", pair.id, "transactions", tx.id);
@@ -271,7 +292,7 @@ export async function denySettlement(
 export async function declineTransaction(
   pair: Pair,
   tx: Transaction,
-  userId: string
+  userId: string,
 ): Promise<void> {
   if (tx.type === "settlement") {
     return denySettlement(pair, tx, userId);
@@ -282,8 +303,10 @@ export async function declineTransaction(
     const txSnap = await firestoreTransaction.get(txRef);
     if (!txSnap.exists()) throw new Error("Transaction not found");
     const currentTx = txSnap.data() as Transaction;
-    if (currentTx.status !== "pending") throw new Error("This transaction has already been resolved");
-    if (currentTx.createdBy === userId) throw new Error("Only your partner can decline this transaction");
+    if (currentTx.status !== "pending")
+      throw new Error("This transaction has already been resolved");
+    if (currentTx.createdBy === userId)
+      throw new Error("Only your partner can decline this transaction");
 
     firestoreTransaction.update(txRef, {
       status: "disputed",
@@ -300,10 +323,13 @@ export async function disputeTransaction(
   tx: Transaction,
   userId: string,
   reason: string,
-  proposedAmount: number | undefined
+  proposedAmount: number | undefined,
 ): Promise<void> {
   if (!reason.trim()) throw new Error("Provide a reason for the dispute");
-  if (proposedAmount !== undefined && (!Number.isFinite(proposedAmount) || proposedAmount <= 0)) {
+  if (
+    proposedAmount !== undefined &&
+    (!Number.isFinite(proposedAmount) || proposedAmount <= 0)
+  ) {
     throw new Error("Enter a valid counter-proposal amount");
   }
   await runTransaction(db, async (firestoreTransaction) => {
@@ -311,9 +337,12 @@ export async function disputeTransaction(
     const txSnap = await firestoreTransaction.get(txRef);
     if (!txSnap.exists()) throw new Error("Transaction not found");
     const currentTx = txSnap.data() as Transaction;
-    if (currentTx.status !== "pending") throw new Error("This transaction has already been resolved");
-    if (currentTx.type === "settlement") throw new Error("Settlement requests can only be approved or denied");
-    if (currentTx.createdBy === userId) throw new Error("Only your partner can dispute this transaction");
+    if (currentTx.status !== "pending")
+      throw new Error("This transaction has already been resolved");
+    if (currentTx.type === "settlement")
+      throw new Error("Settlement requests can only be approved or denied");
+    if (currentTx.createdBy === userId)
+      throw new Error("Only your partner can dispute this transaction");
     const update: Record<string, unknown> = {
       status: "disputed",
       disputeReason: reason.trim().slice(0, 500),
@@ -328,9 +357,14 @@ export async function disputeTransaction(
 export async function acceptCounter(
   pair: Pair,
   tx: Transaction,
-  userId: string
+  userId: string,
 ): Promise<void> {
-  if (tx.proposedAmount === undefined) return;
+  if (
+    typeof tx.proposedAmount !== "number" ||
+    !Number.isFinite(tx.proposedAmount) ||
+    tx.proposedAmount <= 0
+  )
+    throw new Error("This counter-proposal is no longer available");
   let newBalance = 0;
 
   await runTransaction(db, async (firestoreTransaction) => {
@@ -340,9 +374,15 @@ export async function acceptCounter(
       firestoreTransaction.get(pairRef),
       firestoreTransaction.get(txRef),
     ]);
-    if (!pairSnap.exists() || !txSnap.exists()) throw new Error("Transaction not found");
+    if (!pairSnap.exists() || !txSnap.exists())
+      throw new Error("Transaction not found");
     const currentTx = txSnap.data() as Transaction;
-    if (currentTx.status !== "disputed" || currentTx.proposedAmount === undefined) {
+    if (
+      currentTx.status !== "disputed" ||
+      typeof currentTx.proposedAmount !== "number" ||
+      !Number.isFinite(currentTx.proposedAmount) ||
+      currentTx.proposedAmount <= 0
+    ) {
       throw new Error("This counter-proposal is no longer available");
     }
 
@@ -350,9 +390,11 @@ export async function acceptCounter(
     const creatorIdx = pairData.users.indexOf(currentTx.createdBy);
     let balanceDelta = 0;
     if (currentTx.type === "payment") {
-      balanceDelta = creatorIdx === 0 ? currentTx.proposedAmount : -currentTx.proposedAmount;
+      balanceDelta =
+        creatorIdx === 0 ? currentTx.proposedAmount : -currentTx.proposedAmount;
     } else {
-      balanceDelta = creatorIdx === 0 ? -currentTx.proposedAmount : currentTx.proposedAmount;
+      balanceDelta =
+        creatorIdx === 0 ? -currentTx.proposedAmount : currentTx.proposedAmount;
     }
     newBalance = (pairData.balance || 0) + balanceDelta;
 
@@ -360,20 +402,26 @@ export async function acceptCounter(
       balance: newBalance,
       updatedAt: serverTimestamp(),
     });
-    firestoreTransaction.update(
-      txRef,
-      {
-        amount: currentTx.proposedAmount,
-        status: "approved",
-        resolvedAt: serverTimestamp(),
-      }
-    );
+    firestoreTransaction.update(txRef, {
+      amount: currentTx.proposedAmount,
+      status: "approved",
+      resolvedAt: serverTimestamp(),
+    });
   });
 
-  await writeBalanceSnapshot(pair.id, newBalance, "counter-proposal accepted", userId, tx);
+  await writeBalanceSnapshot(
+    pair.id,
+    newBalance,
+    "counter-proposal accepted",
+    userId,
+    tx,
+  );
 }
 
-export async function rejectCounter(pair: Pair, tx: Transaction): Promise<void> {
+export async function rejectCounter(
+  pair: Pair,
+  tx: Transaction,
+): Promise<void> {
   await updateDoc(doc(db, "pairs", pair.id, "transactions", tx.id), {
     proposedAmount: null,
     status: "disputed",
@@ -387,7 +435,7 @@ export async function rejectCounter(pair: Pair, tx: Transaction): Promise<void> 
 
 export async function archiveTransaction(
   pairId: string,
-  txId: string
+  txId: string,
 ): Promise<void> {
   await updateDoc(doc(db, "pairs", pairId, "transactions", txId), {
     archived: true,
@@ -397,7 +445,7 @@ export async function archiveTransaction(
 
 export async function unarchiveTransaction(
   pairId: string,
-  txId: string
+  txId: string,
 ): Promise<void> {
   await updateDoc(doc(db, "pairs", pairId, "transactions", txId), {
     archived: false,
@@ -412,10 +460,10 @@ export async function unarchiveTransaction(
  */
 export async function archiveResolvedForPair(
   pairId: string,
-  transactions: Transaction[]
+  transactions: Transaction[],
 ): Promise<number> {
   const candidates = transactions.filter(
-    (t) => t.status === "approved" && t.archived !== true
+    (t) => t.status === "approved" && t.archived !== true,
   );
   if (candidates.length === 0) return 0;
 
@@ -437,8 +485,10 @@ export async function archiveResolvedForPair(
 
 /** Close a settled connection while preserving its read-only transaction history. */
 export async function removeConnection(pair: Pair): Promise<void> {
-  if (pair.status !== "active") throw new Error("This connection is no longer active");
-  if (pair.balance !== 0) throw new Error("Settle the balance before removing this connection");
+  if (pair.status !== "active")
+    throw new Error("This connection is no longer active");
+  if (pair.balance !== 0)
+    throw new Error("Settle the balance before removing this connection");
 
   await updateDoc(doc(db, "pairs", pair.id), {
     status: "removed",
@@ -450,6 +500,9 @@ export async function removeConnection(pair: Pair): Promise<void> {
  * Hard-delete a pending transaction that the current user created.
  * Only works on transactions with status === "pending".
  */
-export async function cancelTransaction(pairId: string, txId: string): Promise<void> {
+export async function cancelTransaction(
+  pairId: string,
+  txId: string,
+): Promise<void> {
   await deleteDoc(doc(db, "pairs", pairId, "transactions", txId));
 }

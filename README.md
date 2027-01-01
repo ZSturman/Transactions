@@ -1,56 +1,12 @@
 # Transactions
 
-<!-- WORKSPACE-VERIFICATION:START -->
-## Current state and getting started
 
-Updated 2026-10-05. Component of **Transactions App**. A real-time Next.js app for tracking shared balances. Firebase Authentication and Firestore remain the source of truth; Vercel hosts the app and its small server-side email route.
-
-### Startup state
-
-| App | Platform | Result |
-|---|---|---|
-| transactions-app | web | blank_ui |
-
-These are startup observations; simulated flows and production acceptance remain unverified.
-
-### Install and start
-
-#### transactions-app — web
-
-Purpose: A real-time Next.js app for tracking shared balances. Firebase Authentication and Firestore remain the source of truth; Vercel hosts the app and its small server-side email route.
-
-Requirements: Node.js, the declared package manager and any backend/services in the existing configuration.
-
-Install and start from this project root:
-
-```sh
-cd .
-npm ci --no-audit --no-fund
-npm run dev -- --hostname 127.0.0.1 --port 4372
-```
-
-Audit entry URL: [http://127.0.0.1:4372](<http://127.0.0.1:4372>). Restart the server before reopening it; use any configured base path shown in this URL.
-
-Expected result: the local server prints its URL and renders the transactions-app interface. Earlier audit servers may have been stopped after capture.
-
-### transactions-app / web screenshot
-
-![transactions-app startup](docs/images/startup-a45bff9d2ce7.jpg)
-
-### Next steps
-
-See [the parent project README](<../README.md>) for canonical Better Workspace task IDs and the matched Notion row.
-
-- **transactions-app / web:** Resolve the recorded startup blocker and rerun the exact launch command before automating the candidate flow.
-
-Detailed continuation: [next steps](<docs/NEXT_STEPS.md>). No archive or release operation was performed.
-<!-- WORKSPACE-VERIFICATION:END -->
 
 A real-time Next.js app for tracking shared balances. Firebase Authentication and Firestore remain the source of truth; Vercel hosts the app and its small server-side email route.
 
 ## What it supports
 
-- Email/password and Google sign-in.
+- Email/password, Google and Apple sign-in.
 - Expiring, single-use invitations. Invitation links take the recipient through sign-in or account creation, then only the invited email can accept.
 - Pending transaction approval, disputes, settlements, forgiveness, archives, and live balances.
 - Resend notifications for invitations, new transaction requests, and resolutions. Users can opt out of nonessential transaction and resolution emails in Settings.
@@ -68,7 +24,7 @@ New invitations expire after seven days. The random Firestore invitation ID is t
 ## Local setup
 
 ```bash
-npm install
+npm ci
 cp .env.local.example .env.local
 npm run dev
 ```
@@ -107,7 +63,7 @@ For a quick local test without owning a domain, use `Transactions <onboarding@re
 
 ## Vercel deployment
 
-The existing Vercel deployment at `https://transactions-lmct.vercel.app/` needs the environment variables above added in Vercel Project Settings → Environment Variables for Production (and Preview if desired). Use the service account JSON from Firebase Console → Project Settings → Service Accounts to populate the three `FIREBASE_ADMIN_*` values. Set `NEXT_PUBLIC_APP_URL` to the production URL so invitation links do not point at a preview deployment.
+Production is deployed at [Transactions](https://transactions-lmct.vercel.app/). The existing Firebase Admin/Resend variables are preserved. Support email, canonical URL, Apple native revocation credentials and daily cleanup secret are configured server-side; Apple web login is enabled with the configured Firebase Services ID. For a new deployment, use `.env.local.example`, configure private values in Vercel, and set `NEXT_PUBLIC_APP_URL` to the canonical HTTPS origin. Never replace live secrets with masked values returned by an environment pull.
 
 After the variables are saved, deploy normally through the connected repository or Vercel CLI, then deploy Firestore rules separately with `npm run deploy:rules`.
 
@@ -127,3 +83,21 @@ npm run test:e2e
 ```
 
 The Playwright suite runs against Firebase Auth and Firestore emulators. It covers authentication, transaction approval and disputes, secure-link invitation acceptance, CSV import/export, and email-route request behavior. Before release, manually verify a Resend delivery from the deployed Vercel environment using two real accounts, including the recipient preference opt-outs and an expired invitation.
+
+## Native companions and account deletion
+
+The iOS/Android app now implements the web dashboard, charts, invitations, transaction actions, settings and file workflows. Both clients share Firebase records; native email requests call this app's HTTPS `/api/send-email` with Firebase bearer tokens.
+
+`POST /api/account/delete` requires a freshly authenticated Firebase bearer token and `{ "confirmation": "DELETE" }`. Apple-linked accounts additionally supply a fresh native `appleAuthorizationCode` or web `appleAccessToken` for revocation before cleanup. The service deletes the login/profile, cancels invitations, anonymizes shared identity, and preserves counterparties' obligation amounts. Server-only `accountDeletionJobs` receipts lock writes during cleanup and prevent stale tokens from recreating deleted profiles. Configure Apple's server-only key variables for native revocation and the web Services ID for Apple popup reauthentication.
+
+`GET /api/account/deletion-cleanup` requires the server-only `CRON_SECRET` bearer value. The daily schedule in `vercel.json` deletes only completed receipts after their two-hour safety window. This avoids requiring Firestore TTL billing. Deploy the updated Firestore rules with the API.
+
+Public pages: `/privacy`, `/support`, `/delete-account`. The public support fallback is `zasturman@gmail.com`; override it with `TRANSACTIONS_SUPPORT_EMAIL` if needed. App-link routes under `/.well-known/` use `APPLE_TEAM_ID` and comma-separated `ANDROID_APP_LINK_SHA256`; include the Play App Signing certificate for Android store installs. Enable `NEXT_PUBLIC_APPLE_SIGN_IN_ENABLED` only after configuring the Firebase Apple provider.
+
+See [current release blockers](../docs/NEXT_STEPS.md) and the [store guide](../mobile/store/README.md). The updated Firestore rules were deployed successfully on October 22, 2026. The web API/pages were deployed on October 23, 2026. Public pages and app associations return 200, unauthenticated deletion returns 401, and deletion of a newly created disposable production account succeeded. Apple web login is visible. Real Apple revocation and Resend delivery remain acceptance checks.
+
+Google Search Console verified ownership of the production homepage on October 23, 2026 using `public/googleaf184ce01892ae5c.html`. Keep this official verification file deployed. The newer custom-domain branding verification and publication are complete; do not retry the old Vercel ownership check.
+
+The public product introduction is available at `/about` and at `/` for signed-out visitors, including before auth restoration completes. Authenticated visitors continue to the existing dashboard at `/`; other protected routes redirect signed-out users to login. Login, registration and Settings link to the privacy policy and support. This supplies the informative public homepage required for Google branding review while preserving private dashboard access.
+
+The existing deployment also serves [Transactions on its custom domain](https://transactions.zacharysturman.com/). Cloudflare has a DNS-only `transactions` CNAME to `30bee02b50a40602.vercel-dns-017.com`; the portfolio apex/www and mail records remain separate. The old Vercel alias and native API/link origins remain available. Firebase Auth includes the custom hostname in its authorized domains. Google Search Console verified the `zacharysturman.com` Domain property via an additional DNS TXT record, which must remain. OAuth branding now uses the custom homepage and `/privacy`; Google Console confirms the Transactions branding is verified and being shown to users. See `../docs/NEXT_STEPS.md` for evidence and optional future device checks.
